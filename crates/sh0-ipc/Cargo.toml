@@ -6,6 +6,8 @@ rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 description = "Local IPC transport and protocol between sh0 daemon and frontends"
+repository.workspace = true
+homepage.workspace = true
 
 [dependencies]
 async-trait = { workspace = true }

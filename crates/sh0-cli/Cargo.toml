@@ -6,6 +6,8 @@ rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 description = "Lightweight cross-platform TUI SSH/SFTP manager with an AI-first CLI"
+repository.workspace = true
+homepage.workspace = true
 
 [[bin]]
 name = "sh0"
@@ -36,7 +38,7 @@ dirs = { workspace = true }
 
 [dev-dependencies]
 ## 契约测试用假传输层驱动 daemon（NFR-10：不连真机验证 AI 接口）
-sh0-core = { workspace = true, features = ["mock"] }
+sh0-core = { workspace = true }
 ## TUI 契约测试要构造鼠标事件与布局矩形
 crossterm = { workspace = true }
 ratatui = { workspace = true }

@@ -41,7 +41,7 @@
 > **M1**（21 人日）：终端仿真（`vte` 解析 + 网格 + 滚动缓冲 + 内存预算）、TUI 四区布局、
 > 主机增删改查与搜索、resize 传播、会话状态机与指数退避重连、keepalive、按键编码与
 > 三套键位预设、文本选择与 OSC 52 剪贴板。`sh0-ssh` 已抽象为 trait 并提供 `MockTransport`
-> （feature `mock`），为 M2 契约测试铺路。
+> （`mock` 模块始终编译），为 M2 契约测试铺路。
 >
 > **M2**（18 人日）：`sh0 ai` 全套子命令（host / session / exec / screen / input / log）、
 > 双渲染器与 12 类退出码、风险三档引擎（shell 词法切分 + 分段判定 + 内置规则集 +

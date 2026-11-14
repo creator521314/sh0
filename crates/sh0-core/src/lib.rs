@@ -12,7 +12,6 @@ pub mod session;
 pub mod sftp;
 pub mod transport;
 
-#[cfg(feature = "mock")]
 pub mod mock;
 
 pub use error::{CoreError, Result};

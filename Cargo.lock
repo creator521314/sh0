@@ -3450,7 +3450,6 @@ dependencies = [
  "chrono",
  "regex",
  "serde",
- "sh0-core",
  "sh0-term",
  "thiserror 2.0.21",
  "tokio",

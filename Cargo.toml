@@ -18,18 +18,20 @@ rust-version = "1.90"
 license = "MIT"
 authors = ["creator521314"]
 description = "Lightweight cross-platform TUI SSH/SFTP manager with an AI-first CLI"
+repository = "https://github.com/creator521314/sh0"
+homepage = "https://github.com/creator521314/sh0"
 
 [workspace.dependencies]
 base64 = "0.22"   # 纯 Rust：SFTP 读二进制文件时转 base64 给 AI
 arboard = { version = "3", default-features = false, features = ["wayland-data-control"] }
 # 内部 crate
-sh0-core = { path = "crates/sh0-core" }
-sh0-ssh = { path = "crates/sh0-ssh" }
-sh0-term = { path = "crates/sh0-term" }
-sh0-store = { path = "crates/sh0-store" }
-sh0-ipc = { path = "crates/sh0-ipc" }
-sh0-ai = { path = "crates/sh0-ai" }
-sh0-tui = { path = "crates/sh0-tui" }
+sh0-core = { version = "0.1.0", path = "crates/sh0-core" }
+sh0-ssh = { version = "0.1.0", path = "crates/sh0-ssh" }
+sh0-term = { version = "0.1.0", path = "crates/sh0-term" }
+sh0-store = { version = "0.1.0", path = "crates/sh0-store" }
+sh0-ipc = { version = "0.1.0", path = "crates/sh0-ipc" }
+sh0-ai = { version = "0.1.0", path = "crates/sh0-ai" }
+sh0-tui = { version = "0.1.0", path = "crates/sh0-tui" }
 
 # 异步与序列化
 tokio = { version = "1", features = ["full"] }

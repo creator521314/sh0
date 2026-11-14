@@ -6,6 +6,8 @@ rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 description = "Domain model and orchestration core for sh0"
+repository.workspace = true
+homepage.workspace = true
 
 [dependencies]
 serde = { workspace = true }
@@ -18,11 +20,6 @@ async-trait.workspace = true
 regex = { workspace = true }
 sh0-term = { version = "0.1.0", path = "../sh0-term" }
 
-[dev-dependencies]
-## 测试要 mock 传输层；自依赖是本 crate 在自己的测试里开启特性的标准姿势
-sh0-core = { path = ".", features = ["mock"] }
-
-[features]
-default = []
-## 测试与契约验证用的假传输层，正式构建不需要
-mock = []
+# `mock` 模块（测试与契约验证用的假传输层）始终编译：crate 不能再把自己
+# 声明成 dev-dependency 来开 feature，否则 `cargo publish` 会要求 crates.io
+# 上已经存在同版本的自己，首次发布直接死锁。
