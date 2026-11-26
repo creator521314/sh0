@@ -92,62 +92,77 @@ ai exec run ──▶ RiskEngine 判定 ──▶ [deny] 拒绝并审计
 
 ---
 
-## 2. Crate 划分
+## 2. 模块划分
 
-采用 Cargo workspace，按"core 不依赖任何具体前端/传输"的原则分层：
+**单 crate 多模块**（包名 `sh0`，lib + bin 两个 target）。按"core 不依赖任何具体前端/传输"的原则分层：
 
 ```
 sh0/
-├── Cargo.toml                # workspace
-├── crates/
-│   ├── sh0-core/             # 领域模型 + 业务编排（无 UI、无网络细节）
+├── Cargo.toml                # 单包：一个 lib、一个 bin
+├── src/
+│   ├── main.rs               # 二进制入口：命令路由 + daemon 生命周期
+│   ├── lib.rs                # 模块声明
+│   ├── core/                 # 领域模型 + 业务编排（无 UI、无网络细节）
 │   │   ├── model.rs          # Host / Credential / SessionId / RiskLevel
 │   │   ├── session.rs        # SessionManager、状态机、重连策略
 │   │   ├── risk.rs           # 风险分级引擎与规则
-│   │   ├── audit.rs          # 审计事件定义与 sink 抽象
-│   │   └── batch.rs          # 广播与批量执行编排
-│   ├── sh0-ssh/              # russh 封装（唯一接触 SSH 协议的地方）
-│   │   ├── client.rs         # 连接、认证（密码/私钥/agent/KBI/2FA）
-│   │   ├── channel.rs        # PTY / shell / exec channel
+│   │   ├── secret.rs         # SecretResolver：密钥/口令的来源抽象
+│   │   ├── sftp.rs           # SFTP 客户端 trait 与条目模型
+│   │   ├── transport.rs      # Transport trait（会话与传输解耦）
+│   │   ├── error.rs / ids.rs / mock.rs
+│   ├── ssh/                  # russh 封装（唯一接触 SSH 协议的地方）
+│   │   ├── client.rs         # 连接、认证（密码/私钥/agent）
+│   │   ├── session.rs        # RusshFactory / RusshTransport
 │   │   ├── sftp.rs           # SFTP 子系统
 │   │   └── host_key.rs       # known_hosts 校验与 TOFU
-│   ├── sh0-term/             # 终端仿真
+│   ├── term/                 # 终端仿真
 │   │   ├── parser.rs         # vte 解析器适配
-│   │   ├── grid.rs           # 字符网格 + 属性（颜色/粗体/下划线）
-│   │   ├── scrollback.rs     # 环形缓冲 + 配额
-│   │   └── keys.rs           # 按键 → 字节序列编码
-│   ├── sh0-store/            # 持久化
+│   │   ├── grid.rs / cell.rs # 字符网格 + 属性（颜色/粗体/下划线）
+│   │   ├── screen.rs         # 屏幕视图与配额
+│   │   ├── scrollback.rs     # 环形缓冲 + MemoryBudget
+│   │   └── keys.rs / keymap.rs
+│   ├── store/                # 持久化
 │   │   ├── config.rs         # TOML 加载/保存/迁移/热重载
 │   │   ├── creds.rs          # 钥匙串 + 加密文件双后端
-│   │   └── db.rs             # SQLite（审计、历史、批量结果）
-│   ├── sh0-ipc/              # 进程间通信
-│   │   ├── transport.rs      # UDS（Unix）/ Named Pipe（Windows）统一抽象
+│   │   ├── db.rs             # SQLite（审计、历史、批量结果）
+│   │   ├── import.rs         # ssh config / Xshell 会话导入
+│   │   └── highlight.rs / log.rs / paths.rs / error.rs
+│   ├── ipc/                  # 进程间通信
+│   │   ├── transport.rs      # loopback TCP + 令牌
 │   │   └── protocol.rs       # 请求/响应/事件帧定义
-│   ├── sh0-ai/               # AI 子命令层
-│   │   ├── cli.rs            # clap 定义：sh0 ai <object> <verb>
-│   │   ├── render.rs         # 纯文本 / JSON 双渲染
-│   │   └── error.rs          # 退出码映射
-│   ├── sh0-tui/              # ratatui 前端
+│   ├── ai/                   # `sh0 ai` 子命令层（单文件：命令定义 + 双渲染 + 退出码）
+│   ├── tui/                  # ratatui 前端
 │   │   ├── app.rs            # 主事件循环与状态分发
-│   │   ├── widgets/          # host_tree / tabs / terminal_view / status_bar
-│   │   ├── views/            # sftp_pane / batch_panel / confirm_dialog
-│   │   └── theme.rs
-│   └── sh0-cli/              # 顶层二进制入口（命令路由）
+│   │   ├── render.rs / hosts.rs / files.rs
+│   │   └── theme.rs / palette.rs / highlight.rs / clipboard.rs
+│   └── cli/                  # 顶层命令、daemon、exec 编排
+│       ├── command.rs        # clap 定义：tui / ai / daemon / help
+│       ├── daemon.rs / ensure.rs
+│       └── exec.rs / config_cmd.rs / creds_bridge.rs
+├── tests/                    # 集成测试：cli / contract / emulation / risk / session
 └── docs/
 ```
 
 **依赖方向（严格单向）：**
 
 ```
-sh0-cli ──▶ sh0-tui ──▶ sh0-core
-   │           │
-   └──▶ sh0-ai ┘──▶ sh0-core ──▶ sh0-store
-                                 sh0-ssh
-                                 sh0-term
-                                 sh0-ipc
+cli ──▶ tui ──▶ core
+ │       │
+ └─▶ ai ─┘──▶ core ──▶ store
+        │              ssh
+        └────────────▶ term
+                       ipc
 ```
 
-`sh0-core` 通过 trait 依赖 `sh0-ssh` / `sh0-term`（`SshTransport`、`Screen`），便于测试时注入 mock。
+`core` 通过 trait 依赖传输与终端（`SshTransport`、`Screen`），便于测试时注入 mock；
+其中 `term` 是直接依赖（`Screen` / `MemoryBudget` 参与会话输出编排），`ssh` 只通过 trait 被引用。
+
+**为什么不再拆 crate：** 这些模块没有独立的外部使用者（协议、UI、VT 仿真都是本产品专用）。
+拆成 8 个 crate 只带来「编译期禁止越界」这一点收益，代价却是每次发版要做 8 次 lockstep
+版本号 + 按依赖顺序发布，任一步失败就产生版本错位；而 crates.io 对新 crate 有
+「突发 5 个、之后 1 个 / 10 分钟」的限速，首次全量发布至少要半小时。
+因此收敛为单 crate，模块边界靠 `pub(crate)` 与 code review 维持——
+将来若某个模块真出现外部使用者（如 `term` 被别人当 VT 库用），再单独拆出去即可。
 
 ---
 
@@ -198,7 +213,7 @@ sh0-cli ──▶ sh0-tui ──▶ sh0-core
 ## 4. 关键数据结构
 
 ```rust
-// sh0-core
+// core 模块
 pub struct HostId(pub Ulid);
 
 pub struct Host {
@@ -257,7 +272,7 @@ pub struct AuditEvent {
 
 ## 5. 模块设计要点
 
-### 5.1 `sh0-ssh`（russh 封装）
+### 5.1 `ssh` 模块（russh 封装）
 
 - 连接：`russh::client::connect` + `handle.authenticate_*`，按 `CredentialRef` 分派认证方式；KBI/2FA 通过回调向上抛 `AuthPrompt` 事件，由 TUI 弹输入框或 CLI 返回 `auth_required`。
 - 算法放宽开关：`config.preferred.algorithms` 允许显式启用旧算法，连接失败时错误信息中给出"是否启用兼容模式"提示。
@@ -280,7 +295,7 @@ pub trait SshSession: Send + Sync {
 }
 ```
 
-### 5.2 `sh0-term`（终端仿真）
+### 5.2 `term` 模块（终端仿真）
 
 - 解析器：优先 `vte`（Alacritty 同款，纯 Rust，无 unsafe 依赖）；备选 `wezterm-term`（功能更全但依赖较重）。
 - Grid：`Vec<Cell>` 行式存储，每 Cell 含 `char / fg / bg / attrs`；配合宽字符标记（CJK 双宽占位）。
@@ -298,7 +313,7 @@ pub trait Screen: Send {
 
 - 按键编码：`keys.rs` 维护键名 → 字节序列表（`Enter`、`Tab`、`Esc`、`F1..F12`、`Ctrl-C`、`Up/Down`…），AI 的 `input send --keys` 复用同一张表，保证与人按键完全一致。
 
-### 5.3 `sh0-tui`（ratatui）
+### 5.3 `tui` 模块（ratatui）
 
 布局（`Layout` 约束）：
 
@@ -334,8 +349,8 @@ pub trait Screen: Send {
 └──────────────────────────────┴──────────────────────────────┘
 ```
 
-- 状态放在 `sh0-tui/src/files.rs`（`FilePane`），绘制在 `app.rs`：导航与排序因此能脱离终端做单测。
-- 两侧共用 `sh0_core::sftp::FileEntry`：左栏由 `std::fs` 就地构造，右栏经 IPC `file.list` 拿到，
+- 状态放在 `src/tui/files.rs`（`FilePane`），绘制在 `app.rs`：导航与排序因此能脱离终端做单测。
+- 两侧共用 `sh0::core::sftp::FileEntry`：左栏由 `std::fs` 就地构造，右栏经 IPC `file.list` 拿到，
   于是渲染、排序（`SortKey`）、体积/时间格式化只写一遍。
 - 右栏绑定当前标签页的会话，**换标签页自动重新列目录**；列目录走会话已有的 SSH 连接，不新开 TCP。
 - `file.list` 在 daemon 侧先 `canonicalize` 再列：UI 第一次给的 `.` 会被换成可信绝对路径，
@@ -370,7 +385,7 @@ pub trait Screen: Send {
 - 单块失败自动重试，最多 3 次后标 `Failed`；`R` 重新排队，`c` 清理已完成项。
 - 面板显示：`✓/↑/…/✗ 文件名 → ████░░░░░░ 42% 4.0M 1.2M/s` + 失败原因。
 
-### 5.4 `sh0-ai`（CLI 契约层）
+### 5.4 `ai` 模块（CLI 契约层）
 
 用 `clap` derive 定义，全局选项：
 
@@ -383,7 +398,7 @@ pub trait Screen: Send {
 --dry-run             只做风险判定，不执行
 ```
 
-### 5.5 `sh0-ipc`
+### 5.5 `ipc` 模块
 
 ```rust
 pub enum Request {
@@ -479,12 +494,12 @@ pub enum Event {   // daemon → 前端的推送
 
 **命令面板（FR-3.8）**
 
-- 新增 `crates/sh0-tui/src/palette.rs`：动作清单是**手工维护的静态表**（`items()`，
+- 新增 `src/tui/palette.rs`：动作清单是**手工维护的静态表**（`items()`，
   带标题 / 分组 / 说明），过滤用简单的子串匹配（`filter()`），不引入模糊匹配库。
   代价是覆盖不全——目前只有连接、断开、搜索、切换主题、切视图、批量等常用动作；
   好处是每一项都能写清楚人话说明，且不与键位表产生第二份真相。
 - 键位归一有个坑：xterm 把 `Shift+G` 上报成大写 `Char('G')`，而键位表写的是 `shift+g`。
-  解决办法是 `sh0-term/src/keymap.rs` 末尾的自由函数 `normalize()`，在 `bind` / `get` /
+  解决办法是 `src/term/keymap.rs` 末尾的自由函数 `normalize()`，在 `bind` / `get` /
   `from_pairs` 三处统一折成小写再比对，否则三套预设里 `Ctrl+Shift+P` 在部分终端上会失灵。
 - 面板打开时鼠标事件一律忽略：面板占满主区，此时把点击透传给主机树会造成"点了别处
   却连上了某台主机"的误操作。
@@ -505,7 +520,7 @@ pub enum Event {   // daemon → 前端的推送
 **多主题（FR-3.7）**
 
 - `config.theme` 一个字符串决定整套配色（`dark` 默认 / `light` / `high-contrast`，
-  见 `sh0-tui/src/theme.rs` 的 `THEME_NAMES`），主机树、标签栏、状态栏、边框共用一张配色表，
+  见 `src/tui/theme.rs` 的 `THEME_NAMES`），主机树、标签栏、状态栏、边框共用一张配色表，
   不提供逐项覆盖——逐项配色是配置膨胀的经典起点，收益却只在极少数人身上。
 - 命令面板里也列了"切换主题"这一类动作，改完 `config.toml` 由热重载生效，不用重启。
 
@@ -524,7 +539,7 @@ pub enum Event {   // daemon → 前端的推送
 
 **主机导入（FR-1.10，仅导入侧）**
 
-- `crates/sh0-store/src/import.rs`：`ImportSource::SshConfig` 读 `~/.ssh/config`（含 `Include`
+- `src/store/import.rs`：`ImportSource::SshConfig` 读 `~/.ssh/config`（含 `Include`
   展开），`ImportSource::Xsh` 读 Xshell 会话文件并在 UTF-8 失败时回退 UTF-16。
 - 两条硬约束：**只读源文件**（绝不回写），**重名不覆盖**（按主机名去重，已存在则跳过）。
   导入是"我已有几十台机器，别让我重录一遍"的场景，静默覆盖已有条目的风险远大于收益。
@@ -535,7 +550,7 @@ pub enum Event {   // daemon → 前端的推送
 - 模型层：`Host` 加 `proxy_jump`（配置里写的名字，如 `bastion` 或内联 `user@host:port`），
   运行时再加一个 `#[serde(skip)]` 的 `jump: Option<Box<Host>>`——**展开后的链只在内存里**，
   不写回配置文件，避免下次加载时把已展开的链又当配置读一遍。
-- 传输层：`sh0-ssh` 的 `open_stream()` 返回 `ConnStream` 枚举，`Tcp` 是直连，
+- 传输层：`ssh` 模块的 `open_stream()` 返回 `ConnStream` 枚举，`Tcp` 是直连，
   `Jump` 持有 `channel_open_direct_tcpip` 出来的 `Pin<Box<ChannelStream>>`。
   上层拿到的还是同一个 `ConnStream`，跳板与否对调用方透明。
 - 这里踩过一个栈溢出：最初 `find_host` → `with_jump_chain` → `find_host` 相互递归，
@@ -694,7 +709,7 @@ Filesystem      Size  Used Avail Use% Mounted on
 | `shell`（默认） | 复用交互 shell：发 `cmd\necho SH0_<ulid>:$?`，轮询屏幕直到哨兵输出行出现 | 拿得到交互上下文（`cd`、环境变量、`sudo` 会话）；不额外建连 | 依赖回显形态，`clear` / 改写 PS1 时可能退化为部分输出 |
 | `exec` | 新开一条 SSH exec channel：`channel.exec(true, cmd)` | stdout / stderr 天然分离、退出码精确 | 独立通道，拿不到交互上下文；每条命令一次建连 |
 
-**哨兵截取的启发式**（`crates/sh0-cli/src/exec.rs::extract_output`，纯函数、有单测）：
+**哨兵截取的启发式**（`src/cli/exec.rs::extract_output`，纯函数、有单测）：
 
 1. 哨兵行 = 去空白后**整行恰为** `SENTINEL:<整数>`（从后往前找第一行）。不能用 `contains`——
    `echo SH0_x:$?` 的**回显行**也含哨兵 id，会在命令还没跑完时误判结束；
@@ -989,7 +1004,7 @@ pub fn should_handle_key(key: KeyEvent) -> bool {
 
 - 过滤放在**事件循环**而不是 `on_key` 里，是因为 `on_key` 只是"处理一个按键"的动作，
   是否算一次输入属于事件源的语义。
-- 为了让回归测试测到生产代码本身，过滤被抽成 `sh0_tui::dispatch_key(app, key)`，
+- 为了让回归测试测到生产代码本身，过滤被抽成 `sh0::tui::dispatch_key(app, key)`，
   测试投递"按下 + 松开"成对事件，断言输入框里是 `web` 而不是 `wweebb`——
   若只在测试里复制一遍同样的 if，这类 bug 下次还会溜过去。
 
@@ -1025,7 +1040,7 @@ pub fn should_handle_key(key: KeyEvent) -> bool {
 
 ## 12. 演进路线
 
-1. **M2 之后**：在 `sh0-ai` 之上加 MCP（JSON-RPC over stdio）adapter——core 与契约不变，只新增传输层，成本极低。
+1. **M2 之后**：在 `ai` 模块之上加 MCP（JSON-RPC over stdio）adapter——core 与契约不变，只新增传输层，成本极低。
 2. **M4 之后**：SFTP 能力完整化，接入断点续传与目录同步。
 3. **远期**：脚本扩展（Rhai/Lua）用于自动化巡检；插件式文件预览；会话录制与回放（asciinema 格式）。
 
@@ -1036,13 +1051,13 @@ pub fn should_handle_key(key: KeyEvent) -> bool {
 | 架构组件 | 覆盖需求 |
 | --- | --- |
 | daemon + IPC（§1、§5.5） | FR-6.1、FR-6.3、NFR-7 |
-| `sh0-term` Screen（§5.2） | FR-2.2、FR-2.3、FR-6.5 |
+| `term` 模块 Screen（§5.2） | FR-2.2、FR-2.3、FR-6.5 |
 | 重连策略（§3.3） | FR-2.5 |
-| `sh0-ai` CLI（§6） | FR-6.1~FR-6.11 |
+| `ai` 模块 CLI（§6） | FR-6.1~FR-6.11 |
 | 风险引擎（§7） | FR-7.1~FR-7.7 |
-| `sh0-store`（§8） | FR-8、FR-9、FR-1.6 |
-| 批量编排（`sh0-core/batch`） | FR-5.1~FR-5.5 |
-| `sh0-ssh` trait 化（§5.1） | NFR-9、NFR-10、约束 4 |
+| `store` 模块（§8） | FR-8、FR-9、FR-1.6 |
+| 批量编排（`core`） | FR-5.1~FR-5.5 |
+| `ssh` 模块 trait 化（§5.1） | NFR-9、NFR-10、约束 4 |
 | 命令面板 / 主题（§5.7） | FR-3.7、FR-3.8 |
 | 配置热重载与 `sh0 config`（§5.7） | FR-9.3、FR-9.4、FR-9.5 |
 | 主机导入（§5.7） | FR-1.10（导入侧） |

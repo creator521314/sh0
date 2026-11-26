@@ -40,7 +40,7 @@
 >
 > **M1**（21 人日）：终端仿真（`vte` 解析 + 网格 + 滚动缓冲 + 内存预算）、TUI 四区布局、
 > 主机增删改查与搜索、resize 传播、会话状态机与指数退避重连、keepalive、按键编码与
-> 三套键位预设、文本选择与 OSC 52 剪贴板。`sh0-ssh` 已抽象为 trait 并提供 `MockTransport`
+> 三套键位预设、文本选择与 OSC 52 剪贴板。`ssh` 模块已抽象为 trait 并提供 `MockTransport`
 > （`mock` 模块始终编译），为 M2 契约测试铺路。
 >
 > **M2**（18 人日）：`sh0 ai` 全套子命令（host / session / exec / screen / input / log）、
@@ -123,12 +123,12 @@
 | 任务 | 内容 | 人日 |
 | --- | --- | --- |
 | W0.1 | Cargo workspace 初始化，8 个 crate 骨架与依赖方向约束（可用 `cargo-deny` / CI 检查拦截反向依赖） | 1.0 |
-| W0.2 | `sh0-cli` 命令路由骨架：`daemon run/stop`、`tui`、`ai`、`host`、`config` 顶层分支 | 1.0 |
-| W0.3 | `sh0-store` 配置层：TOML schema 定义、`dirs` 路径解析（三平台）、版本号字段 | 1.5 |
-| W0.4 | `sh0-ssh` 连接与认证：密码、私钥文件（OpenSSH / PEM）、passphrase、ssh-agent | 3.0 |
-| W0.5 | `sh0-ssh` known_hosts 校验与 TOFU 首次确认流程 | 1.0 |
+| W0.2 | `cli` 模块命令路由骨架：`daemon run/stop`、`tui`、`ai`、`host`、`config` 顶层分支 | 1.0 |
+| W0.3 | `store` 模块配置层：TOML schema 定义、`dirs` 路径解析（三平台）、版本号字段 | 1.5 |
+| W0.4 | `ssh` 模块连接与认证：密码、私钥文件（OpenSSH / PEM）、passphrase、ssh-agent | 3.0 |
+| W0.5 | `ssh` 模块 known_hosts 校验与 TOFU 首次确认流程 | 1.0 |
 | W0.6 | daemon 进程模型：后台 spawn / attach 已有实例、PID 文件、优雅退出、`tracing` 日志 | 2.0 |
-| W0.7 | `sh0-ipc` v1：传输层抽象 + **loopback TCP + 令牌**后端（UDS / Named Pipe 留待后续替换），ping/echo 打通 | 1.5 |
+| W0.7 | `ipc` 模块 v1：传输层抽象 + **loopback TCP + 令牌**后端（UDS / Named Pipe 留待后续替换），ping/echo 打通 | 1.5 |
 | W0.8 | 最小 TUI：单视图直接渲染原始字节流（**不做终端仿真**），验证键盘→远端回环 | 1.0 |
 
 **验收标准**
@@ -148,7 +148,7 @@
 
 | 任务 | 内容 | 人日 | 覆盖需求 |
 | --- | --- | --- | --- |
-| W1.1 | `sh0-term`：`vte` 解析器接入 + 字符 Grid（颜色/粗体/下划线/反显属性） | 3.5 | FR-2.2 |
+| W1.1 | `term` 模块：`vte` 解析器接入 + 字符 Grid（颜色/粗体/下划线/反显属性） | 3.5 | FR-2.2 |
 | W1.2 | 宽字符与组合字符处理：CJK 双宽、emoji、零宽组合 | 2.0 | FR-2.8 / AC-9 |
 | W1.3 | Scrollback 环形缓冲（默认 10000 行）+ 全局内存预算与淘汰 | 1.5 | FR-2.3 / NFR-3 |
 | W1.4 | 按键编码表 + 键位映射（TOML，三套预设 default/vim/xshell） | 2.0 | FR-3.5 / FR-3.6 |
@@ -157,7 +157,7 @@
 | W1.7 | 窗口 resize 传播（`window_change`）+ 终端尺寸同步 | 1.0 | FR-2.4 |
 | W1.8 | 会话状态机 + 断线检测 + 指数退避重连 + **保留滚动缓冲** + 重连分隔线 | 3.0 | FR-2.5 / FR-2.6 |
 | W1.9 | keepalive 心跳与保活配置 | 0.5 | FR-2.7 |
-| W1.10 | `sh0-ssh` trait 抽象化 + `MockTransport`（为 M2 契约测试铺路） | 1.5 | NFR-9 / NFR-10 |
+| W1.10 | `ssh` 模块 trait 抽象化 + `MockTransport`（为 M2 契约测试铺路） | 1.5 | NFR-9 / NFR-10 |
 | W1.11 | 文本选择、选中即复制、剪贴板（OSC 52 + 本地） | 1.0 | FR-2.9 / FR-2.10 |
 
 **验收标准**
@@ -177,20 +177,20 @@
 
 | 任务 | 内容 | 人日 | 覆盖需求 |
 | --- | --- | --- | --- |
-| W2.1 | `sh0-ai` clap 定义 + 全局选项：`--json` / `--timeout` / `--trace-id` / `--yes` / `--dry-run` / `--quiet` | 1.5 | FR-6.2 |
+| W2.1 | `ai` 模块 clap 定义 + 全局选项：`--json` / `--timeout` / `--trace-id` / `--yes` / `--dry-run` / `--quiet` | 1.5 | FR-6.2 |
 | W2.2 | 双渲染器：人类可读纯文本 + JSON 信封（成功/失败/需确认三种形态） | 1.5 | FR-6.2 |
 | W2.3 | `host list/show`、`session open/close/list/status/reconnect` | 2.0 | FR-6.3 |
 | W2.4 | `exec run`：哨兵回显标记截取输出、退出码透传、超时、输出长度上限与 `truncated` 标记 | 3.0 | FR-6.4 / FR-6.8 |
 | W2.5 | `screen read`（plain / grid 两模式） | 1.5 | FR-6.5 |
 | W2.6 | `input send`（text / keys / hex 三种输入，复用 M1 按键编码表） | 1.0 | FR-6.5 |
-| W2.7 | `sh0-store` SQLite：审计表 + 输出归档 + 写入 sink + 脱敏 | 2.0 | FR-8.1~FR-8.4 |
+| W2.7 | `store` 模块 SQLite：审计表 + 输出归档 + 写入 sink + 脱敏 | 2.0 | FR-8.1~FR-8.4 |
 | W2.8 | 风险引擎 v1：shell 词法切分、分段判定、内置 deny/confirm/auto 规则集、规则文件 | 3.0 | FR-7.1~FR-7.3 / FR-7.5 |
 | W2.9 | 确认机制：有人值守走 TUI 弹窗；无人值守返回 `needs_confirmation` + 一次性 token | 1.5 | FR-7.4 |
 | W2.10 | 速率限制与主机 `risk_cap` 上限 | 1.0 | FR-7.6 / FR-7.7 |
 | W2.11 | 错误码 → 退出码映射（12 类）+ 全子命令端到端契约测试 | 1.5 | FR-6.10 / NFR-10 |
 | W2.12 | 凭据存储：OS 钥匙串优先 + 主密码加密回落；确保配置无明文 | 1.5 | FR-1.4~FR-1.7 |
 
-**验收标准**（2026-10-24：全部达成，由 `crates/sh0-cli/tests/contract.rs` 的 11 条契约测试守护）
+**验收标准**（2026-10-24：全部达成，由 `tests/contract.rs` 的 11 条契约测试守护）
 - **AC-4** ✅：`sh0 ai exec --host X --cmd "uname -a" --json` 返回合法 JSON，含 stdout/stderr/exit_code/duration_ms。
 - **AC-5** ✅：`rm -rf /` 类命令无论 actor 一律 `deny`，审计留痕（连 `--yes` 也拦）。
 - **AC-6** ✅：`confirm` 档在无人值守模式返回 `needs_confirmation` + token，带 token 二次调用可通过
@@ -401,4 +401,4 @@ W0.4 SSH 连接 ─▶ W1.1 终端仿真 ─▶ W1.8 重连 ─▶ W2.4 exec 输
 **关于 loopback TCP 的取舍**：它仍满足「不对外可达」（只绑 127.0.0.1）与「本机鉴权」（首帧令牌握手），
 但相比 UDS / Named Pipe 少了文件系统的权限保护，令牌落在 `runtime_dir/daemon.json`。
 NTFS 上该文件继承用户目录权限，风险可接受；若要更严，M2 可换 UDS（Unix，支持 0600）
-并给 Windows 的 Named Pipe 配 DACL。届时只需替换 `sh0-ipc::transport` 内部，协议与上层不动。
+并给 Windows 的 Named Pipe 配 DACL。届时只需替换 `ipc 模块::transport` 内部，协议与上层不动。

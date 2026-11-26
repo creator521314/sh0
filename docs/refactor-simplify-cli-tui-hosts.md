@@ -3,7 +3,7 @@
 > 版本：v0.4 设计稿（重构目标，非现状描述）
 > 面向：先由 deepseek-pro 评审/细化，再由 deepseek-flash 落地开发。
 > 本文描述「目标状态」与「改动路径」；现状的代码位置均已标注，改动以当前工作区
-> （`crates/` 下 sh0-core / sh0-store / sh0-ipc / sh0-ssh / sh0-tui / sh0-ai / sh0-cli）为准。
+> （`src/` 下 core / store / ipc / ssh / tui / ai / cli 模块）为准。
 
 ---
 
@@ -41,7 +41,7 @@
 
 ### 0.2 非目标（本次不做）
 
-- keyboard-interactive / 2FA 交互应答（仍缺，见 [client.rs:389](../crates/sh0-ssh/src/client.rs#L389)）。
+- keyboard-interactive / 2FA 交互应答（仍缺，见 [client.rs:389](../src/ssh/client.rs#L389)）。
 - 端口转发、MCP adapter、目录递归传输、断点续传（既有 P2 项，与本次无关）。
 - TUI 内「设置面板」可视化编辑 `config.toml` 全部字段（`config.toml` 仍走文件 + 热重载）。
 - 把凭据写入能力暴露给 `ai`（明确禁止）。
@@ -50,22 +50,22 @@
 
 ## 1. 现状速览（只列与本文相关的部分）
 
-- 顶层命令定义在 [cli.rs](../crates/sh0-cli/src/cli.rs)，当前是 6 个：`daemon / tui / ai /
+- 顶层命令定义在 [cli.rs](../src/cli/cli.rs)，当前是 6 个：`daemon / tui / ai /
   host / secret / config`。
-- 主机模型在 [model.rs](../crates/sh0-core/src/model.rs)：
+- 主机模型在 [model.rs](../src/core/model.rs)：
   - `Host { id, name, group, addr, port, user, auth, tags, note, risk_cap, proxy_jump, jump }`，
     必填是 `id / name / addr / user`，`port` 默认 22，`auth` 默认 `agent`。
   - `CredentialRef` 现有：`Agent / KeyFile{path,passphrase} / Password{secret} / Interactive / None`。
   - `SecretRef` 现有：`Prompt / Env / Keyring{service,account}`。
-- 凭据存储 [creds.rs](../crates/sh0-store/src/creds.rs)：钥匙串优先，回落「主密码 Argon2id +
+- 凭据存储 [creds.rs](../src/store/creds.rs)：钥匙串优先，回落「主密码 Argon2id +
   ChaCha20-Poly1305 vault」。主密码来自 `SH0_MASTER_PASSWORD` 环境变量或 stdin 提示。
-- TUI 已具备主机树的增/删/改/连（[hosts.rs](../crates/sh0-tui/src/hosts.rs) 的 `HostForm`、
-  [app.rs](../crates/sh0-tui/src/app.rs) 里 `n / e / d / Enter` 及命令面板动作），**但**：
-  - `HostForm::to_host` 里 `password` 写死成 `SecretRef::Prompt`（[hosts.rs:252](../crates/sh0-tui/src/hosts.rs#L252)），
-    而连接发生在后台 daemon（stdin 为 null，[ensure.rs:43](../crates/sh0-cli/src/ensure.rs#L43)），
+- TUI 已具备主机树的增/删/改/连（[hosts.rs](../src/tui/hosts.rs) 的 `HostForm`、
+  [app.rs](../src/tui/app.rs) 里 `n / e / d / Enter` 及命令面板动作），**但**：
+  - `HostForm::to_host` 里 `password` 写死成 `SecretRef::Prompt`（[hosts.rs:252](../src/tui/hosts.rs#L252)），
+    而连接发生在后台 daemon（stdin 为 null，[ensure.rs:43](../src/cli/ensure.rs#L43)），
     所以「密码登录」在默认路径下不可用 —— 这是当前最大的 UX 断点。
   - 私钥只支持「外部路径引用」，不加密、不导入。
-- IPC 方法（[protocol.rs](../crates/sh0-ipc/src/protocol.rs)）已有 `session.* / exec.* / file.* /
+- IPC 方法（[protocol.rs](../src/ipc/protocol.rs)）已有 `session.* / exec.* / file.* /
   batch.* / broadcast.* / config.reload / config.get`，**没有凭据读写方法**。
 - `ai host list/show/import` 在 CLI 进程内直接读/写 `hosts.toml`（不经 daemon），
   而 `session.open` 走 daemon 且每次 `find_host` 现读文件 —— 因此「TUI 直接改 hosts.toml +
@@ -105,7 +105,7 @@ sh0 --version / -V
 | `sh0 config reload` | 删除 CLI 入口；改文件自动热重载，无需手动 |
 | `sh0 config check` | 删除 CLI 入口；任意 `sh0` 调用启动时都会解析配置，出错即报（等效校验） |
 
-> 说明：`ai host import` 与 `sh0 host import` 是同一实现（`sh0_store::import`），删除 CLI 侧
+> 说明：`ai host import` 与 `sh0 host import` 是同一实现（`sh0::store::import`），删除 CLI 侧
 > `Host` 枚举只砍掉了一层壳，`ai` 侧能力无损。
 
 ### 2.3 `help` 输出内容（建议）
@@ -131,7 +131,7 @@ sh0 —— 轻量级跨平台 TUI SSH/SFTP 连接管理工具
 故障排查：查看 <data_dir>/run/daemon.log；凭据位于 <data_dir>/creds.vault（本地加密）。
 ```
 
-路径由 `Paths::discover()` 运行时计算（[paths.rs](../crates/sh0-store/src/paths.rs)），
+路径由 `Paths::discover()` 运行时计算（[paths.rs](../src/store/paths.rs)），
 `help` **不拉起 daemon**。
 
 ---
@@ -200,7 +200,7 @@ daemon 进程里的内存副本不会自动更新。因此：
 省略会报 `missing field id`。本次顺带修复，使「手改 hosts.toml 也能省略 id」：
 
 ```rust
-#[serde(default = "sh0_core::new_host_id")]
+#[serde(default = "sh0::core::new_host_id")]
 pub id: HostId,
 ```
 
@@ -225,7 +225,7 @@ pub enum CredentialRef {
 
 - `Key.secret` 指向存储 PEM 的 `SecretRef::Keyring { service, account }`；
   `passphrase` 可选，指向存储私钥口令的另一个 `SecretRef`。
-- `sh0-ssh` 认证逻辑对 `Key` 变体：先经 `SecretResolver` 取 PEM 字节与口令，再用 russh 的
+- `ssh` 模块认证逻辑对 `Key` 变体：先经 `SecretResolver` 取 PEM 字节与口令，再用 russh 的
   「从字节解析私钥」入口（对应现在 `load_secret_key(path, pass)` 的字节版，实现时核对签名）
   构造 `PrivateKeyWithHashAlg`。现有 `KeyFile` 分支保持不变。
 
@@ -253,7 +253,7 @@ key = {
 
 ### 4.4 `ai host show` 的 `auth` 种类映射
 
-新增一个映射值以区分两类私钥（[sh0-ai/src/lib.rs](../crates/sh0-ai/src/lib.rs) 的 `auth_kind`）：
+新增一个映射值以区分两类私钥（[src/ai/lib.rs](../src/ai/lib.rs) 的 `auth_kind`）：
 
 ```
 Agent -> "agent"
@@ -270,7 +270,7 @@ None -> "none"
 
 ## 5. IPC 变更
 
-在 [protocol.rs](../crates/sh0-ipc/src/protocol.rs) 的 `methods` 增加（凭据能力仅 TUI 调用，
+在 [protocol.rs](../src/ipc/protocol.rs) 的 `methods` 增加（凭据能力仅 TUI 调用，
 `ai` 侧不暴露）：
 
 ```
@@ -279,7 +279,7 @@ credential.delete 参数 { service, account }                -> { removed: bool 
 credential.status 参数 {}                                  -> { keyring_available: bool, vault_ready: bool, backend: str }
 ```
 
-daemon 侧 handler（[daemon.rs](../crates/sh0-cli/src/daemon.rs) 的 `Handler::call`）：
+daemon 侧 handler（[daemon.rs](../src/cli/daemon.rs) 的 `Handler::call`）：
 
 - `credential.set` → `self.creds.set(...)`；**绝不回显 value，绝不写审计明文**（必要时只记
   `actor=tui, action=credential.set, account=<account>`，不含值）。
@@ -288,7 +288,7 @@ daemon 侧 handler（[daemon.rs](../crates/sh0-cli/src/daemon.rs) 的 `Handler::
   - `vault_ready = !is_locked()`；`keyring_available` 由内部 `keyring_ok` 探测导出。
 
 为此 `DaemonState` 增加字段 `creds: Option<Arc<CredentialStore>>`，`DaemonState::new` 增加
-参数；`run_foreground` 把已打开的 `creds` 同时传给 state 与 factory（[daemon.rs:2452](../crates/sh0-cli/src/daemon.rs#L2452) 一带）。
+参数；`run_foreground` 把已打开的 `creds` 同时传给 state 与 factory（[daemon.rs:2452](../src/cli/daemon.rs#L2452) 一带）。
 `run_for_test` 传 `None`（契约测试不碰凭据，或按需注入临时 store）。
 
 ---
@@ -297,7 +297,7 @@ daemon 侧 handler（[daemon.rs](../crates/sh0-cli/src/daemon.rs) 的 `Handler::
 
 ### 6.1 主机表单重构
 
-将 [hosts.rs](../crates/sh0-tui/src/hosts.rs) 的 `HostForm` 从「认证=自由文本」改为「分步模态」：
+将 [hosts.rs](../src/tui/hosts.rs) 的 `HostForm` 从「认证=自由文本」改为「分步模态」：
 
 字段顺序（新建）：
 
@@ -343,7 +343,7 @@ daemon 侧 handler（[daemon.rs](../crates/sh0-cli/src/daemon.rs) 的 `Handler::
 
 ### 6.4 命令面板动作
 
-[palette.rs](../crates/sh0-tui/src/palette.rs) 的 `ACTIONS` 追加：
+[palette.rs](../src/tui/palette.rs) 的 `ACTIONS` 追加：
 
 - `HostNew` 文案改为「新建主机并连接」（体现「新建连接」）。
 - 新增 `HostImport`（可选，P2）：面板内触发 `ai host import --from ssh` 的等价能力，让
@@ -362,10 +362,10 @@ daemon 侧 handler（[daemon.rs](../crates/sh0-cli/src/daemon.rs) 的 `Handler::
 
 ## 7. 分层改动清单（按 crate）
 
-### sh0-store
+### store 模块
 
-- [paths.rs](../crates/sh0-store/src/paths.rs)：新增 `cred_key()` → `<data_dir>/creds.key`。
-- [creds.rs](../crates/sh0-store/src/creds.rs)：
+- [paths.rs](../src/store/paths.rs)：新增 `cred_key()` → `<data_dir>/creds.key`。
+- [creds.rs](../src/store/creds.rs)：
   - v2 vault 格式（data-key + ChaCha20-Poly1305），去掉默认主密码路径。
   - `open()` 改为「加载/生成 data-key → 解密 v2 vault」；`create_dir_all` + `0600` 写 key 文件
     （Unix 用 `PermissionsExt`；Windows 记 `#[cfg]` 分支）。
@@ -374,54 +374,54 @@ daemon 侧 handler（[daemon.rs](../crates/sh0-cli/src/daemon.rs) 的 `Handler::
   - `set/get/delete/list` 语义不变。
   - 删除或弃用 `MASTER_PASSWORD_ENV` 的默认必需性（保留环境变量作为「旧 vault 迁移」入口，
     不再作为运行期解锁必需）。
-- [config.rs](../crates/sh0-store/src/config.rs)：`Host.id` 补 `serde(default = "new_host_id")`
-  （实际改动在 `sh0-core`，此处确认序列化兼容）。
+- [config.rs](../src/store/config.rs)：`Host.id` 补 `serde(default = "new_host_id")`
+  （实际改动在 `core` 模块，此处确认序列化兼容）。
 
-### sh0-core
+### core 模块
 
-- [model.rs](../crates/sh0-core/src/model.rs)：
+- [model.rs](../src/core/model.rs)：
   - `Host.id` 加默认。
   - `CredentialRef` 增 `Key { secret, passphrase }` 变体。
 
-### sh0-ssh
+### ssh 模块
 
-- [client.rs](../crates/sh0-ssh/src/client.rs)：`authenticate` 增 `CredentialRef::Key` 分支：
+- [client.rs](../src/ssh/client.rs)：`authenticate` 增 `CredentialRef::Key` 分支：
   resolve PEM + 口令 → 字节解码私钥 → `authenticate_publickey`。现有 `KeyFile` 不动。
 
-### sh0-ipc
+### ipc 模块
 
-- [protocol.rs](../crates/sh0-ipc/src/protocol.rs)：`methods` 增 `credential.set/delete/status`。
+- [protocol.rs](../src/ipc/protocol.rs)：`methods` 增 `credential.set/delete/status`。
 
-### sh0-cli
+### cli 模块
 
-- [cli.rs](../crates/sh0-cli/src/cli.rs)：
+- [cli.rs](../src/cli/cli.rs)：
   - 顶层枚举删 `Host / Secret / Config`；`Daemon` 保留为可见命令（评审后取消 `hide = true`）。
   - 新增 `Help`；`command` 改为 `Option<Cmd>`，`None` → 打印 help（或 `arg_required_else_help`）。
   - `Tui` 保留可选 `host` 位置参数。
-- [main.rs](../crates/sh0-cli/src/main.rs)：
+- [main.rs](../src/cli/main.rs)：
   - 路由删 `Host / Secret / Config` 分支；`Help` 打印 §2.3 文本（含运行时路径）。
   - `secret set` 相关分支删除（能力迁 TUI）。
-- [daemon.rs](../crates/sh0-cli/src/daemon.rs)：
+- [daemon.rs](../src/cli/daemon.rs)：
   - `DaemonState` 增 `creds`；`new()` 增参；`run_for_test` 传 `None`。
   - `Handler::call` 增三个 `credential.*` handler。
   - `run_foreground` 增空闲自退出。
-- [ensure.rs](../crates/sh0-cli/src/ensure.rs)：re-exec 参数改用隐藏 `daemon`（路径不变，
+- [ensure.rs](../src/cli/ensure.rs)：re-exec 参数改用隐藏 `daemon`（路径不变，
   只是不再在帮助里展示）。
 
-### sh0-tui
+### tui 模块
 
-- [hosts.rs](../crates/sh0-tui/src/hosts.rs)：`HostForm` 重构（分步 + 认证单选 + 凭据采集 +
+- [hosts.rs](../src/tui/hosts.rs)：`HostForm` 重构（分步 + 认证单选 + 凭据采集 +
   `to_host -> (Host, Vec<CredWrite>)`）。
-- [app.rs](../crates/sh0-tui/src/app.rs)：
+- [app.rs](../src/tui/app.rs)：
   - 表单提交后经 IPC 下发 `credential.set`（失败则回滚 hosts.toml 写入并提示）。
   - 删除主机时级联 `credential.delete`。
   - 新增 `SecretInput` 模态处理。
   - `Action::HostNew` 文案 / 行为对齐「新建并连接」。
-- [palette.rs](../crates/sh0-tui/src/palette.rs)：动作文案与可选 `HostImport`。
+- [palette.rs](../src/tui/palette.rs)：动作文案与可选 `HostImport`。
 
-### sh0-ai
+### ai 模块
 
-- [lib.rs](../crates/sh0-ai/src/lib.rs)：`auth_kind` 增 `"key"`；空清单提示文案改为指向 TUI。
+- [lib.rs](../src/ai/lib.rs)：`auth_kind` 增 `"key"`；空清单提示文案改为指向 TUI。
   **其余零改动。**
 
 ---
@@ -443,7 +443,7 @@ daemon 侧 handler（[daemon.rs](../crates/sh0-cli/src/daemon.rs) 的 `Handler::
 
 ## 9. 测试策略
 
-契约测试 [contract.rs](../crates/sh0-cli/tests/contract.rs) 是进程内 IPC + mock 传输，
+契约测试 [contract.rs](../tests/contract.rs) 是进程内 IPC + mock 传输，
 **不依赖 CLI 表面**，因此删顶层子命令不会破坏其主体；需做增量与回归：
 
 1. **新增 store 单测**：

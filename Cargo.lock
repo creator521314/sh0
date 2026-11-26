@@ -3402,139 +3402,32 @@ name = "sh0"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "arboard",
+ "argon2 0.5.3",
  "async-trait",
  "base64",
+ "chacha20poly1305",
  "chrono",
  "clap",
  "crossterm",
- "dirs",
- "ratatui",
- "russh",
- "serde",
- "serde_json",
- "sh0-ai",
- "sh0-core",
- "sh0-ipc",
- "sh0-ssh",
- "sh0-store",
- "sh0-term",
- "sh0-tui",
- "thiserror 2.0.21",
- "tokio",
- "toml",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
-name = "sh0-ai"
-version = "0.1.0"
-dependencies = [
- "base64",
- "clap",
- "serde",
- "serde_json",
- "sh0-core",
- "sh0-ipc",
- "sh0-store",
- "sh0-term",
- "thiserror 2.0.21",
- "tracing",
-]
-
-[[package]]
-name = "sh0-core"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "chrono",
- "regex",
- "serde",
- "sh0-term",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
- "ulid",
-]
-
-[[package]]
-name = "sh0-ipc"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "dirs",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "sh0-ssh"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "dirs",
- "russh",
- "russh-sftp",
- "sh0-core",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "sh0-store"
-version = "0.1.0"
-dependencies = [
- "argon2 0.5.3",
- "chacha20poly1305",
- "chrono",
  "dirs",
  "getrandom 0.2.17",
  "keyring",
+ "ratatui",
  "regex",
  "rusqlite",
+ "russh",
+ "russh-sftp",
  "serde",
  "serde_json",
- "sh0-core",
  "thiserror 2.0.21",
+ "tokio",
  "toml",
  "tracing",
  "tracing-subscriber",
-]
-
-[[package]]
-name = "sh0-term"
-version = "0.1.0"
-dependencies = [
- "crossterm",
- "serde",
- "thiserror 2.0.21",
- "tracing",
+ "ulid",
  "unicode-width",
  "vte",
-]
-
-[[package]]
-name = "sh0-tui"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "arboard",
- "base64",
- "crossterm",
- "ratatui",
- "regex",
- "serde_json",
- "sh0-core",
- "sh0-ipc",
- "sh0-store",
- "sh0-term",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
 ]
 
 [[package]]

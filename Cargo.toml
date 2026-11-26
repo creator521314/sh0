@@ -1,17 +1,5 @@
-[workspace]
-resolver = "3"
-members = [
-    "crates/sh0-core",
-    "crates/sh0-ssh",
-    "crates/sh0-term",
-    "crates/sh0-store",
-    "crates/sh0-ipc",
-    "crates/sh0-ai",
-    "crates/sh0-tui",
-    "crates/sh0-cli",
-]
-
-[workspace.package]
+[package]
+name = "sh0"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.90"
@@ -20,40 +8,28 @@ authors = ["creator521314"]
 description = "Lightweight cross-platform TUI SSH/SFTP manager with an AI-first CLI"
 repository = "https://github.com/creator521314/sh0"
 homepage = "https://github.com/creator521314/sh0"
+readme = "README.md"
+keywords = ["ssh", "sftp", "tui", "terminal", "ai"]
+categories = ["command-line-utilities"]
 
-[workspace.dependencies]
-base64 = "0.22"   # 纯 Rust：SFTP 读二进制文件时转 base64 给 AI
-arboard = { version = "3", default-features = false, features = ["wayland-data-control"] }
-# 内部 crate
-sh0-core = { version = "0.1.0", path = "crates/sh0-core" }
-sh0-ssh = { version = "0.1.0", path = "crates/sh0-ssh" }
-sh0-term = { version = "0.1.0", path = "crates/sh0-term" }
-sh0-store = { version = "0.1.0", path = "crates/sh0-store" }
-sh0-ipc = { version = "0.1.0", path = "crates/sh0-ipc" }
-sh0-ai = { version = "0.1.0", path = "crates/sh0-ai" }
-sh0-tui = { version = "0.1.0", path = "crates/sh0-tui" }
+[workspace]
 
+[lib]
+name = "sh0"
+path = "src/lib.rs"
+
+[[bin]]
+name = "sh0"
+path = "src/main.rs"
+
+[dependencies]
 # 异步与序列化
 tokio = { version = "1", features = ["full"] }
 async-trait = "0.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "1"
-
-# 安全：审计库加密与凭据 vault（均为纯 Rust，无 C 依赖）
-regex = "1"
-argon2 = "0.5"
-chacha20poly1305 = "0.10"
-# vault nonce 的随机源（chacha20poly1305 的 OsRng 走 optional feature，
-# 直接依赖更直白；纯 Rust 包装 OS 随机数，无 C 代码）
-getrandom = "0.2"
-# 审计与归档：SQLite 单文件（FR-8 / FR-9.2）。
-# bundled 特性随包编译 SQLite C 源码——与 ring 一样需要 C 编译器（cc 自动探测），
-# 换来三平台零外部依赖，值回票价。
-rusqlite = { version = "0.34", features = ["bundled"] }
-# OS 钥匙串：macOS Keychain / Windows Credential Manager / Linux Secret Service。
-# 不可用（如无 dbus 的 Linux）时由 sh0-store 的加密文件 vault 兜底。
-keyring = "3"
+base64 = "0.22"   # 纯 Rust：SFTP 读二进制文件时转 base64 给 AI
 
 # 错误处理与日志
 thiserror = "2"
@@ -65,15 +41,56 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 dirs = "7"
 ulid = { version = "3", features = ["serde"] }
 chrono = { version = "0.4", features = ["serde"] }
+regex = "1"
+
+# 安全：审计库加密与凭据 vault（均为纯 Rust，无 C 依赖）
+argon2 = "0.5"
+chacha20poly1305 = "0.10"
+getrandom = "0.2"
+# 审计与归档：SQLite 单文件（FR-8 / FR-9.2）。
+# bundled 特性随包编译 SQLite C 源码——与 ring 一样需要 C 编译器（cc 自动探测），
+# 换来三平台零外部依赖，值回票价。
+rusqlite = { version = "0.34", features = ["bundled"] }
+# OS 钥匙串：macOS Keychain / Windows Credential Manager / Linux Secret Service。
+# 不可用（如无 dbus 的 Linux）时由 store 的加密文件 vault 兜底。
+keyring = "3"
 
 # SSH / TUI / CLI
 # russh 0.64 强制要求一个 crypto backend：ring 或 aws-lc-rs。
 # 选 ring：只需 C 编译器（cc crate 能自动探测 VS），而 aws-lc-rs 额外需要 cmake + nasm。
 # 代价是引入 C 依赖，与 NFR-11「纯 Rust 优先」有冲突 —— 见 docs/architecture.md §9 备注。
 russh = { version = "0.64", default-features = false, features = ["ring"] }
+russh-sftp = "3.0.1"
 ratatui = "0.30"
 crossterm = "0.29"
 clap = { version = "4", features = ["derive"] }
+
+# 终端仿真（term 模块）
+unicode-width = "0.2.2"
+vte = "0.15.0"
+
+# 剪贴板（tui 模块）
+arboard = { version = "3", default-features = false, features = ["wayland-data-control"] }
+
+# ⚠️ keyring 的平台后端**全是可选 feature**，必须显式启用。
+# 不启用时它不会报错，而是静默退化成 `MockCredential`：set 永远成功、get 永远
+# 读不到（真机上表现为"存进去了却取不出来"，且 `backend()` 还报告 keyring）。
+# 下面按目标平台补齐；与 [dependencies] 里的同名条目由 Cargo 做 feature 并集。
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3", features = ["apple-native"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+keyring = { version = "3", features = ["windows-native"] }
+
+# Linux：keyutils（内核钥匙串，不持久）+ Secret Service（dbus，持久）双写。
+# crypto-rust 保证不引入 OpenSSL 之类的 C 依赖。
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version = "3", features = ["linux-native-sync-persistent", "crypto-rust"] }
+
+[dev-dependencies]
+## 契约测试要构造鼠标事件与布局矩形（TUI 断言）
+crossterm = "0.29"
+ratatui = "0.30"
 
 [profile.release]
 opt-level = "z"

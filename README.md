@@ -175,15 +175,19 @@ key_file = { path = "/home/u/.ssh/id_ed25519" }
 ## 目录结构
 
 ```
-crates/
-├── sh0-core/    领域模型：Host / Credential / SessionState / RiskLevel / 风险引擎 / SecretResolver
-├── sh0-ssh/     russh 封装（唯一接触 SSH 协议的地方）
-├── sh0-term/    终端仿真：vte 解析 + 网格 + 滚动缓冲 + 按键编码
-├── sh0-store/   TOML 配置 + SQLite 审计 + 凭据（钥匙串 / vault）+ 平台路径
-├── sh0-ipc/     本机 IPC 协议与传输（loopback TCP + 令牌）
-├── sh0-ai/      `sh0 ai` 子命令层（双渲染器 + 退出码映射）
-├── sh0-tui/     ratatui 前端（含风险确认弹窗）
-└── sh0-cli/     二进制入口、daemon、exec 编排（哨兵截取 / 确认 / 审计 / 限速）
+Cargo.toml        单包：lib + bin 两个 target
+src/
+├── main.rs       二进制入口：命令路由 + daemon 生命周期
+├── lib.rs        模块声明
+├── core/         领域模型：Host / Credential / SessionState / RiskLevel / 风险引擎 / SecretResolver
+├── ssh/          russh 封装（唯一接触 SSH 协议的地方）
+├── term/         终端仿真：vte 解析 + 网格 + 滚动缓冲 + 按键编码
+├── store/        TOML 配置 + SQLite 审计 + 凭据（钥匙串 / vault）+ 平台路径
+├── ipc/          本机 IPC 协议与传输（loopback TCP + 令牌）
+├── ai/           `sh0 ai` 子命令层（双渲染器 + 退出码映射）
+├── tui/          ratatui 前端（含风险确认弹窗）
+└── cli/          顶层命令、daemon、exec 编排（哨兵截取 / 确认 / 审计 / 限速）
+tests/            集成测试：cli / contract / emulation / risk / session
 docs/
 ├── usage.md               使用说明（TUI / AI 接口 / 配置 / 排查）
 ├── requirements.md        需求说明书
