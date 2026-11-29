@@ -14,7 +14,7 @@ sh0 是单个二进制，无运行时依赖（SQLite 与 crypto 已静态编译�
 ```bash
 cargo build                      # 调试构建
 cargo build --release            # 发布构建（已用 lto="thin"，见 §11）
-cargo test --workspace           # 209 条测试
+cargo test --workspace           # 213 条测试
 cargo clippy --workspace --all-targets   # 应零警告
 ```
 
@@ -369,6 +369,10 @@ TUI 新建/编辑主机的表单里有一行 `高亮方案(空=全局)`，直接
 （从已填路径的父目录开始，没填就从用户主目录开始）。`↑/↓` 移动、`Enter` 进目录
 或选中文件、`Backspace`/`←` 上一级、`Esc` 取消。列表目录在前文件在后，不按扩展名
 过滤——私钥文件名千奇百怪，合法性由保存时的 PEM 检查把关。选中后回填绝对路径。
+
+盘符切换：一路 `..` 退到磁盘根目录（如 `C:\`）后，列表顶部会列出本机全部盘符
+（`C:`、`D:`……），`Enter` 即切换磁盘。列表较长时窗口贴着焦点行滚动，
+焦点始终可见。
 
 ### 5.2.1 命令面板（Ctrl+Shift+P）
 

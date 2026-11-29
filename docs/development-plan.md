@@ -307,7 +307,7 @@
 | Windows 已知文件夹回退 | ✅ | 修复既有问题：`USERPROFILE` 被重定向时 `SHGetKnownFolderPath` 解析失败，`Paths::discover` 增加 `%USERPROFILE%\AppData\Roaming` 展开回退 |
 | clippy 清零 | ✅ | 清掉单 crate 合并遗留的 4 条 `needless_range_loop`（grid.rs 擦除逻辑改 `fill_with`） |
 
-测试：`cargo test --workspace` 共 **209 条**全绿，clippy 零警告（manifest 的 `homepage`
+测试：`cargo test --workspace` 共 **213 条**全绿，clippy 零警告（manifest 的 `homepage`
 冗余提示来自 crates.io 发布元数据，非代码告警）。
 
 ---
