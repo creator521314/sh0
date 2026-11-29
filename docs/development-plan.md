@@ -296,6 +296,20 @@
 
 **产出**：v1.0 功能范围已达成；发布包与文档站待补齐（见上）。
 
+### M6 追加打磨（合并为单 crate 后）
+
+单 crate 重构（v0.4）之后的体验补课，逐条由真机使用反馈驱动：
+
+| 项 | 状态 | 说明 |
+| --- | --- | --- |
+| 表单光标就地编辑 | ✅ | `FormField` 加字符级光标：`←/→` 移动、`Home/End` 跳首尾、`Delete` 前删、任意位置插入；焦点行反显块状光标，超宽值水平滚动 |
+| 内置私钥文件选择器 | ✅ | 焦点在「私钥文件」时 `Ctrl+O` 弹出内置目录浏览（`src/tui/file_dialog.rs`），选中回填绝对路径；不按扩展名过滤 |
+| Windows 已知文件夹回退 | ✅ | 修复既有问题：`USERPROFILE` 被重定向时 `SHGetKnownFolderPath` 解析失败，`Paths::discover` 增加 `%USERPROFILE%\AppData\Roaming` 展开回退 |
+| clippy 清零 | ✅ | 清掉单 crate 合并遗留的 4 条 `needless_range_loop`（grid.rs 擦除逻辑改 `fill_with`） |
+
+测试：`cargo test --workspace` 共 **209 条**全绿，clippy 零警告（manifest 的 `homepage`
+冗余提示来自 crates.io 发布元数据，非代码告警）。
+
 ---
 
 ## 4. 关键路径与并行建议

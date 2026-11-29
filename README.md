@@ -59,7 +59,7 @@ M4 补上文件这一半（双栏 + 传输队列），M5 把"能用"打磨成"�
 | v0.1 | M0~M2：终端、会话、AI 接口、风险引擎、审计。已在真实 Debian / aarch64 主机上端到端验证 |
 | v0.2 | M3 + M4：批量与广播（`ai batch exec` + `ai broadcast *`）、SFTP 文件管理（双栏 UI + 传输队列 + `ai file *`）。112 条测试 + clippy 零警告；M4 已在真机（Debian 13 / aarch64）跑通 600 KB 分块上传下载逐字节一致 |
 | v0.3 | M5 打磨：命令面板与多主题、配置热重载、主机导入（ssh / xsh）、ProxyJump 跳板机、daemon 日志轮转、鼠标补齐（标签栏 / 分隔条 / 终端拖选 / 文件视图）。151 条契约测试 + clippy 零警告 |
-| **v0.4（当前工作区）** | M6 简化：核心命令收敛为 `tui / ai / help`，`daemon` 作为可见运维命令；主机 CRUD 与「新建即连接」回到 TUI；密码/私钥就地录入并写入本地 data-key 加密库；daemon 5 分钟空闲自退出；195 条测试 + clippy 零警告 |
+| **v0.4（当前工作区）** | M6 简化：核心命令收敛为 `tui / ai / help`，`daemon` 作为可见运维命令；主机 CRUD 与「新建即连接」回到 TUI；密码/私钥就地录入并写入本地 data-key 加密库；daemon 5 分钟空闲自退出；表单光标就地编辑（←→/Home/End/Delete）与内置私钥文件选择器（Ctrl+O）；209 条测试 + clippy 零警告 |
 
 **实测（Windows x86_64 / MSVC，2026-10-26）**：release 二进制 **5.77 MB**（NFR-1 上限 15 MB）、
 `sh0 --version` 冷启动 **82~94 ms**（首次冷页 182 ms，NFR-2 上限 200 ms）。
