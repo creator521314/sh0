@@ -16,18 +16,36 @@ pub struct Paths {
 
 impl Paths {
     pub fn discover() -> Result<Self> {
-        let config_dir = dirs::config_dir()
-            .ok_or(StoreError::NoConfigDir)?
-            .join(APP_NAME);
-        let data_dir = dirs::data_dir()
-            .ok_or(StoreError::NoConfigDir)?
-            .join(APP_NAME);
+        let config_dir = Self::roaming_dir()?.join(APP_NAME);
+        let data_dir = Self::roaming_dir()?.join(APP_NAME);
         let runtime_dir = data_dir.join("run");
         Ok(Self {
             config_dir,
             data_dir,
             runtime_dir,
         })
+    }
+
+    /// Roaming 配置目录。
+    ///
+    /// 正常走 `dirs::config_dir()`（SHGetKnownFolderPath）。但 Windows 上它依赖
+    /// 注册表里 `%USERPROFILE%\AppData\Roaming` 的展开，**USERPROFILE 被重定向的
+    /// 进程会解析失败**（最小复现：`USERPROFILE=x dirs::config_dir() == None`），
+    /// 这也是 `tests/cli.rs` 用临时目录隔离配置时必炸的原因。此时退回
+    /// `%USERPROFILE%\AppData\Roaming` 手动展开——与 Known Folder 指向一致，
+    /// 正常环境不受影响。
+    fn roaming_dir() -> Result<PathBuf> {
+        if let Some(dir) = dirs::config_dir() {
+            return Ok(dir);
+        }
+        #[cfg(target_os = "windows")]
+        if let Some(profile) = std::env::var_os("USERPROFILE") {
+            let profile = PathBuf::from(profile);
+            if profile.is_absolute() {
+                return Ok(profile.join("AppData").join("Roaming"));
+            }
+        }
+        Err(StoreError::NoConfigDir)
     }
 
     pub fn config_file(&self) -> PathBuf {

@@ -3284,3 +3284,186 @@ async fn mouse_selection_is_not_modal_and_menu_can_cancel() {
     assert!(app.selection().is_none(), "打字应清掉选区");
     assert!(app.last_copy().is_empty(), "打字不应触发复制");
 }
+
+// ---------------------------------------------------------------------------
+// 表单光标就地编辑 + 内置私钥文件选择器（FR：编辑界面有光标 / Ctrl+O 选文件）
+// ---------------------------------------------------------------------------
+
+/// 表单里的 ←/→ 移光标（不再是只能在末尾追加），认证行仍是切模式
+#[tokio::test]
+async fn tui_form_arrow_keys_edit_in_middle() {
+    use crossterm::event::{KeyCode, KeyModifiers};
+
+    let fx = fixture_with_hosts(EchoShellFactory::default(), vec![]).await;
+    let events = tokio::sync::mpsc::unbounded_channel().1;
+    let mut app = sh0::tui::App::new(
+        fx.client.clone(),
+        events,
+        fx.store.clone(),
+        AppConfig::default(),
+    );
+
+    // 焦点在树上按 n 新建主机
+    app.on_key(key(KeyCode::Char('n'), KeyModifiers::NONE)).await.unwrap();
+    assert!(app.form().is_some(), "n 应打开新建表单");
+
+    // 打个主机名，然后 ←← 插入字符
+    for c in "host1".chars() {
+        app.on_key(key(KeyCode::Char(c), KeyModifiers::NONE)).await.unwrap();
+    }
+    app.on_key(key(KeyCode::Left, KeyModifiers::NONE)).await.unwrap();
+    app.on_key(key(KeyCode::Left, KeyModifiers::NONE)).await.unwrap();
+    app.on_key(key(KeyCode::Char('X'), KeyModifiers::NONE)).await.unwrap();
+    let form = app.form().unwrap();
+    assert_eq!(form.fields[0].value, "hosXt1", "←← 后插入应落在中间");
+    assert_eq!(form.fields[0].cursor, 4);
+
+    // Home / End / Delete
+    app.on_key(key(KeyCode::Home, KeyModifiers::NONE)).await.unwrap();
+    app.on_key(key(KeyCode::Delete, KeyModifiers::NONE)).await.unwrap();
+    let form = app.form().unwrap();
+    assert_eq!(form.fields[0].value, "osXt1", "Home 后 Delete 应删首字符");
+
+    // Backspace 在开头是空操作
+    app.on_key(key(KeyCode::Backspace, KeyModifiers::NONE)).await.unwrap();
+    let form = app.form().unwrap();
+    assert_eq!(form.fields[0].value, "osXt1");
+    assert_eq!(form.fields[0].cursor, 0);
+}
+
+/// Ctrl+O 打开内置文件选择器，选中文件回填私钥路径字段
+#[tokio::test]
+async fn tui_form_ctrl_o_opens_file_picker_and_fills_path() {
+    use crossterm::event::{KeyCode, KeyModifiers};
+
+    // 准备一个真实目录：root/sub/ 与 root/id_ed25519
+    let root = std::env::temp_dir().join(format!("sh0-picker-{}", sh0::core::new_host_id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("sub")).unwrap();
+    let key_file = root.join("id_ed25519");
+    std::fs::write(&key_file, "").unwrap();
+
+    let fx = fixture_with_hosts(EchoShellFactory::default(), vec![]).await;
+    let events = tokio::sync::mpsc::unbounded_channel().1;
+    let mut app = sh0::tui::App::new(
+        fx.client.clone(),
+        events,
+        fx.store.clone(),
+        AppConfig::default(),
+    );
+    app.on_key(key(KeyCode::Char('n'), KeyModifiers::NONE)).await.unwrap();
+    let form = app.form().unwrap();
+    assert_eq!(form.focus, 0, "打开表单应停在名称行");
+
+    // Ctrl+O 不在私钥行时不应打开选择器
+    app.on_key(key(KeyCode::Char('o'), KeyModifiers::CONTROL)).await.unwrap();
+    assert!(!app.picker_open(), "名称行按 Ctrl+O 不该开选择器");
+
+    // 切到私钥行：Tab×2(分组/地址) → 但认证方式默认 password，私钥行不可见，
+    // Tab 会跳过它。先把认证方式切到 key：到认证行后 ←/→。
+    // 名称 → 分组 → 地址 → 端口 → 用户 → 认证方式（Tab×5）
+    for _ in 0..5 {
+        app.on_key(key(KeyCode::Tab, KeyModifiers::NONE)).await.unwrap();
+    }
+    let form = app.form().unwrap();
+    assert_eq!(form.fields[form.focus].label, "认证方式(左右)");
+    // 默认 password，按一次 → 就是 key
+    app.on_key(key(KeyCode::Right, KeyModifiers::NONE)).await.unwrap();
+    let form = app.form().unwrap();
+    assert_eq!(form.fields[sh0::tui::hosts::F_KEY_PATH].value, "");
+    // 认证行本身也是 Tab 的下一站
+    app.on_key(key(KeyCode::Tab, KeyModifiers::NONE)).await.unwrap();
+    let form = app.form().unwrap();
+    assert_eq!(form.focus, sh0::tui::hosts::F_KEY_PATH, "key 模式下 Tab 应到私钥行");
+
+    // 先手敲一个旧路径（真实场景：同目录下换一把钥匙），再按 Ctrl+O
+    let old = root.join("old.pem");
+    std::fs::write(&old, "").unwrap();
+    for c in old.display().to_string().chars() {
+        app.on_key(key(KeyCode::Char(c), KeyModifiers::NONE)).await.unwrap();
+    }
+    let form = app.form().unwrap();
+    assert_eq!(form.fields[sh0::tui::hosts::F_KEY_PATH].value, old.display().to_string());
+
+    // Ctrl+O 应从旧路径的父目录（root）开始
+    app.on_key(key(KeyCode::Char('o'), KeyModifiers::CONTROL)).await.unwrap();
+    assert!(app.picker_open(), "私钥行 Ctrl+O 应开选择器");
+    assert_eq!(app.picker_dir().unwrap(), root, "应从已填路径的父目录开始");
+
+    // 列表 = ..、sub、id_ed25519、old.pem（目录在前），初始焦点在第 1 个条目 sub
+    app.on_key(key(KeyCode::Down, KeyModifiers::NONE)).await.unwrap();
+    app.on_key(key(KeyCode::Enter, KeyModifiers::NONE)).await.unwrap();
+
+    assert!(!app.picker_open(), "选中文件后选择器应关闭");
+    let form = app.form().unwrap();
+    assert_eq!(
+        form.fields[sh0::tui::hosts::F_KEY_PATH].value,
+        key_file.display().to_string(),
+        "选中后私钥路径应回填绝对路径"
+    );
+    assert_eq!(form.focus, sh0::tui::hosts::F_KEY_PATH, "焦点应留在私钥行");
+
+    // 清理
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// 选择器里 Enter 进目录、Backspace 上一级、Esc 取消（不改字段值）
+#[tokio::test]
+async fn tui_form_picker_navigation_and_cancel() {
+    use crossterm::event::{KeyCode, KeyModifiers};
+
+    let root = std::env::temp_dir().join(format!("sh0-pickernav-{}", sh0::core::new_host_id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("sub")).unwrap();
+    std::fs::write(root.join("a.pem"), "").unwrap();
+
+    let fx = fixture_with_hosts(EchoShellFactory::default(), vec![]).await;
+    let events = tokio::sync::mpsc::unbounded_channel().1;
+    let mut app = sh0::tui::App::new(
+        fx.client.clone(),
+        events,
+        fx.store.clone(),
+        AppConfig::default(),
+    );
+    app.on_key(key(KeyCode::Char('n'), KeyModifiers::NONE)).await.unwrap();
+    for _ in 0..5 {
+        app.on_key(key(KeyCode::Tab, KeyModifiers::NONE)).await.unwrap();
+    }
+    // 默认 password，按一次 → 就是 key
+    app.on_key(key(KeyCode::Right, KeyModifiers::NONE)).await.unwrap();
+    app.on_key(key(KeyCode::Tab, KeyModifiers::NONE)).await.unwrap();
+    // 先填一个旧路径，让选择器从 root 开始
+    let old = root.join("a.pem");
+    for c in old.display().to_string().chars() {
+        app.on_key(key(KeyCode::Char(c), KeyModifiers::NONE)).await.unwrap();
+    }
+    app.on_key(key(KeyCode::Char('o'), KeyModifiers::CONTROL)).await.unwrap();
+    assert!(app.picker_open());
+    assert_eq!(app.picker_dir().unwrap(), root);
+
+    // 初始焦点在第 1 个条目 sub（.. 是第 0 行）：Enter 进目录
+    app.on_key(key(KeyCode::Enter, KeyModifiers::NONE)).await.unwrap();
+    assert!(app.picker_open(), "进目录不该关闭选择器");
+    assert_eq!(
+        app.picker_dir().unwrap(),
+        root.join("sub"),
+        "Enter 应进入目录"
+    );
+
+    // Backspace 上一级，回到 root
+    app.on_key(key(KeyCode::Backspace, KeyModifiers::NONE)).await.unwrap();
+    assert_eq!(app.picker_dir().unwrap(), root);
+
+    // Esc 取消：选择器关闭、字段保持取消前的值（不会被选择器改掉）
+    app.on_key(key(KeyCode::Esc, KeyModifiers::NONE)).await.unwrap();
+    assert!(!app.picker_open());
+    let form = app.form().unwrap();
+    assert_eq!(
+        form.fields[sh0::tui::hosts::F_KEY_PATH].value,
+        old.display().to_string(),
+        "Esc 取消不应改动字段值"
+    );
+    assert!(app.notice().contains("取消"));
+
+    let _ = std::fs::remove_dir_all(&root);
+}

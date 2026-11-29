@@ -6,6 +6,7 @@
 
 pub mod app;
 pub mod clipboard;
+pub mod file_dialog;
 pub mod files;
 pub mod highlight;
 pub mod hosts;

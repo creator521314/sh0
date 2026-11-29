@@ -230,19 +230,102 @@ pub struct FormField {
     pub value: String,
     /// 渲染时用 `*` 代替，且不进入任何日志
     pub secret: bool,
+    /// 光标位置：按**字符**索引（不是字节），0..=字符数。
+    /// 认证方式行不用它（←/→ 被切模式占用），但字段统一带着无妨。
+    pub cursor: usize,
 }
 
-const F_NAME: usize = 0;
-const F_GROUP: usize = 1;
-const F_ADDR: usize = 2;
-const F_PORT: usize = 3;
-const F_USER: usize = 4;
-const F_AUTH: usize = 5;
-const F_PASSWORD: usize = 6;
-const F_KEY_PATH: usize = 7;
-const F_KEY_PASS: usize = 8;
-const F_JUMP: usize = 9;
-const F_SCHEME: usize = 10;
+impl FormField {
+    fn new(label: &'static str, value: String, secret: bool) -> Self {
+        let cursor = value.chars().count();
+        Self {
+            label,
+            value,
+            secret,
+            cursor,
+        }
+    }
+
+    /// 在光标处插入字符，光标随之后移
+    pub fn insert(&mut self, c: char) {
+        let byte = self
+            .value
+            .char_indices()
+            .nth(self.cursor)
+            .map(|(b, _)| b)
+            .unwrap_or(self.value.len());
+        self.value.insert(byte, c);
+        self.cursor += 1;
+    }
+
+    /// 删除光标前一个字符（退格）；光标在开头时无效
+    pub fn backspace(&mut self) {
+        if self.cursor == 0 {
+            return;
+        }
+        let byte = self
+            .value
+            .char_indices()
+            .nth(self.cursor)
+            .map(|(b, _)| b)
+            .unwrap_or(self.value.len());
+        let prev = self.value[..byte]
+            .char_indices()
+            .next_back()
+            .map(|(b, _)| b)
+            .unwrap_or(0);
+        self.value.replace_range(prev..byte, "");
+        self.cursor -= 1;
+    }
+
+    /// 删除光标处一个字符（Delete 键）；光标在末尾时无效
+    pub fn delete_fwd(&mut self) {
+        let byte = self
+            .value
+            .char_indices()
+            .nth(self.cursor)
+            .map(|(b, _)| b)
+            .unwrap_or(self.value.len());
+        if byte >= self.value.len() {
+            return;
+        }
+        let next = self.value[byte..]
+            .chars()
+            .next()
+            .map(char::len_utf8)
+            .unwrap_or(0);
+        self.value.replace_range(byte..byte + next, "");
+    }
+
+    pub fn cursor_left(&mut self) {
+        self.cursor = self.cursor.saturating_sub(1);
+    }
+
+    pub fn cursor_right(&mut self) {
+        self.cursor = (self.cursor + 1).min(self.value.chars().count());
+    }
+
+    pub fn cursor_home(&mut self) {
+        self.cursor = 0;
+    }
+
+    pub fn cursor_end(&mut self) {
+        self.cursor = self.value.chars().count();
+    }
+}
+
+/// 表单字段下标。pub 给 app 层用（如 Ctrl+O 打开选择器要定位私钥行）。
+pub const F_NAME: usize = 0;
+pub const F_GROUP: usize = 1;
+pub const F_ADDR: usize = 2;
+pub const F_PORT: usize = 3;
+pub const F_USER: usize = 4;
+pub const F_AUTH: usize = 5;
+pub const F_PASSWORD: usize = 6;
+pub const F_KEY_PATH: usize = 7;
+pub const F_KEY_PASS: usize = 8;
+pub const F_JUMP: usize = 9;
+pub const F_SCHEME: usize = 10;
 
 /// 表单校验通过后的产物：主机 + 待写入加密库的明文凭据。
 ///
@@ -300,37 +383,33 @@ impl HostForm {
         Self {
             editing: host.map(|h| h.id.clone()),
             fields: vec![
-                FormField { label: "名称", value: host.map(|h| h.name.clone()).unwrap_or_default(), secret: false },
-                FormField {
-                    label: "分组(用/分隔)",
-                    value: host.map(|h| h.group_path()).unwrap_or_default(),
-                    secret: false,
-                },
-                FormField { label: "地址", value: host.map(|h| h.addr.clone()).unwrap_or_default(), secret: false },
-                FormField {
-                    label: "端口",
-                    value: host.map(|h| h.port.to_string()).unwrap_or_else(|| "22".into()),
-                    secret: false,
-                },
-                FormField { label: "用户", value: host.map(|h| h.user.clone()).unwrap_or_default(), secret: false },
-                FormField { label: "认证方式(左右)", value: mode.as_str().into(), secret: false },
-                FormField { label: "密码(留空=不改)", value: String::new(), secret: true },
-                FormField {
-                    label: "私钥文件(留空=不改)",
-                    value: key_path,
-                    secret: false,
-                },
-                FormField { label: "私钥口令(可空)", value: String::new(), secret: true },
-                FormField {
-                    label: "跳板机(可空)",
-                    value: host.and_then(|h| h.proxy_jump.clone()).unwrap_or_default(),
-                    secret: false,
-                },
-                FormField {
-                    label: "高亮方案(空=全局)",
-                    value: host.and_then(|h| h.highlight.clone()).unwrap_or_default(),
-                    secret: false,
-                },
+                FormField::new("名称", host.map(|h| h.name.clone()).unwrap_or_default(), false),
+                FormField::new(
+                    "分组(用/分隔)",
+                    host.map(|h| h.group_path()).unwrap_or_default(),
+                    false,
+                ),
+                FormField::new("地址", host.map(|h| h.addr.clone()).unwrap_or_default(), false),
+                FormField::new(
+                    "端口",
+                    host.map(|h| h.port.to_string()).unwrap_or_else(|| "22".into()),
+                    false,
+                ),
+                FormField::new("用户", host.map(|h| h.user.clone()).unwrap_or_default(), false),
+                FormField::new("认证方式(左右)", mode.as_str().into(), false),
+                FormField::new("密码(留空=不改)", String::new(), true),
+                FormField::new("私钥文件(Ctrl+O)", key_path, false),
+                FormField::new("私钥口令(可空)", String::new(), true),
+                FormField::new(
+                    "跳板机(可空)",
+                    host.and_then(|h| h.proxy_jump.clone()).unwrap_or_default(),
+                    false,
+                ),
+                FormField::new(
+                    "高亮方案(空=全局)",
+                    host.and_then(|h| h.highlight.clone()).unwrap_or_default(),
+                    false,
+                ),
             ],
             focus: 0,
             original: host.cloned(),
@@ -344,6 +423,12 @@ impl HostForm {
     /// 焦点是否在「认证方式」这一行（只有这时 ←/→ 才切换）
     pub fn auth_focused(&self) -> bool {
         self.focus == F_AUTH
+    }
+
+    /// 整体替换某字段的值，光标跳到末尾（文件选择器选中后回填路径用）
+    pub fn set_field_value(&mut self, idx: usize, value: &str) {
+        self.fields[idx].value = value.to_string();
+        self.fields[idx].cursor = value.chars().count();
     }
 
     /// 当前认证方式下这一行是否显示
@@ -370,6 +455,9 @@ impl HostForm {
             i = (i + delta).rem_euclid(n);
             if self.field_visible(i as usize) {
                 self.focus = i as usize;
+                // 换字段时光标跳到末尾：进入新字段的直觉是"接着往下打"，
+                // 保留旧光标位置反而会让人困惑（多半还记不住上次的偏移）
+                self.fields[self.focus].cursor = self.fields[self.focus].value.chars().count();
                 return;
             }
         }
@@ -379,14 +467,46 @@ impl HostForm {
         if self.focus == F_AUTH || !self.field_visible(self.focus) {
             return;
         }
-        self.fields[self.focus].value.push(c);
+        self.fields[self.focus].insert(c);
     }
 
     pub fn backspace(&mut self) {
         if self.focus == F_AUTH || !self.field_visible(self.focus) {
             return;
         }
-        self.fields[self.focus].value.pop();
+        self.fields[self.focus].backspace();
+    }
+
+    /// 光标操作（认证方式行除外：←/→ 在那儿是切模式）
+    pub fn cursor_left(&mut self) {
+        if self.focus != F_AUTH && self.field_visible(self.focus) {
+            self.fields[self.focus].cursor_left();
+        }
+    }
+
+    pub fn cursor_right(&mut self) {
+        if self.focus != F_AUTH && self.field_visible(self.focus) {
+            self.fields[self.focus].cursor_right();
+        }
+    }
+
+    pub fn cursor_home(&mut self) {
+        if self.focus != F_AUTH && self.field_visible(self.focus) {
+            self.fields[self.focus].cursor_home();
+        }
+    }
+
+    pub fn cursor_end(&mut self) {
+        if self.focus != F_AUTH && self.field_visible(self.focus) {
+            self.fields[self.focus].cursor_end();
+        }
+    }
+
+    pub fn delete_fwd(&mut self) {
+        if self.focus == F_AUTH || !self.field_visible(self.focus) {
+            return;
+        }
+        self.fields[self.focus].delete_fwd();
     }
 
     /// 切换认证方式；切换后旧方式的明文输入清空，避免误写
@@ -758,5 +878,107 @@ mod tests {
             accounts_of_host(&h),
             vec!["a.key".to_string(), "a.key.pass".to_string()]
         );
+    }
+
+    // ---- 光标就地编辑（此前只能在末尾追加，FR：表单可编辑）----
+
+    fn form_with_name(v: &str) -> HostForm {
+        let mut f = HostForm::new(None);
+        f.fields[F_NAME].value = v.into();
+        f.fields[F_NAME].cursor = v.chars().count();
+        f
+    }
+
+    #[test]
+    fn cursor_insert_edits_in_middle() {
+        let mut f = form_with_name("hello");
+        f.cursor_left();
+        f.cursor_left();
+        assert_eq!(f.fields[F_NAME].cursor, 3);
+        f.input('X');
+        assert_eq!(f.fields[F_NAME].value, "helXlo");
+        assert_eq!(f.fields[F_NAME].cursor, 4, "插入后光标应随之后移");
+    }
+
+    #[test]
+    fn backspace_deletes_before_cursor() {
+        let mut f = form_with_name("hello");
+        f.cursor_left();
+        f.cursor_left(); // hel|lo
+        f.backspace();
+        assert_eq!(f.fields[F_NAME].value, "helo");
+        assert_eq!(f.fields[F_NAME].cursor, 2);
+        // 开头处退格是空操作
+        f.cursor_home();
+        f.backspace();
+        assert_eq!(f.fields[F_NAME].value, "helo");
+        assert_eq!(f.fields[F_NAME].cursor, 0);
+    }
+
+    #[test]
+    fn delete_fwd_deletes_at_cursor() {
+        let mut f = form_with_name("hello");
+        f.cursor_home();
+        f.delete_fwd();
+        assert_eq!(f.fields[F_NAME].value, "ello");
+        // 末尾处前删是空操作
+        f.cursor_end();
+        f.delete_fwd();
+        assert_eq!(f.fields[F_NAME].value, "ello");
+    }
+
+    #[test]
+    fn cursor_clamps_and_home_end_work() {
+        let mut f = form_with_name("你好ab"); // CJK：宽度 2，但索引按字符
+        f.cursor_right();
+        f.cursor_right();
+        f.cursor_right();
+        f.cursor_right();
+        f.cursor_right();
+        assert_eq!(f.fields[F_NAME].cursor, 4, "右移应在字符数处夹住");
+        f.cursor_left();
+        f.cursor_left();
+        f.cursor_home();
+        assert_eq!(f.fields[F_NAME].cursor, 0);
+    }
+
+    #[test]
+    fn input_handles_multibyte_chars() {
+        let mut f = form_with_name("服务器");
+        f.cursor_home();
+        f.input('新');
+        assert_eq!(f.fields[F_NAME].value, "新服务器");
+        assert_eq!(f.fields[F_NAME].cursor, 1);
+        f.backspace();
+        assert_eq!(f.fields[F_NAME].value, "服务器");
+    }
+
+    #[test]
+    fn switching_field_moves_cursor_to_end() {
+        let mut f = form_with_name("abc");
+        f.cursor_home(); // 名称行光标在 0
+        f.next(); // 到分组行
+        assert_eq!(f.fields[F_GROUP].cursor, 0, "空字段光标在 0");
+        f.prev(); // 回名称行
+        assert_eq!(
+            f.fields[F_NAME].cursor, 3,
+            "切回字段时光标应跳到末尾"
+        );
+    }
+
+    #[test]
+    fn auth_row_ignores_cursor_keys() {
+        let mut f = form_with_name("abc");
+        f.focus = F_AUTH;
+        f.cursor_left();
+        f.cursor_right();
+        f.cursor_home();
+        f.cursor_end();
+        f.delete_fwd();
+        f.backspace();
+        f.input('x');
+        // 认证行是模式选择，值不能被当文本改
+        assert_eq!(f.fields[F_AUTH].value, "password");
+        assert_eq!(f.fields[F_AUTH].cursor, 8);
     }
 }

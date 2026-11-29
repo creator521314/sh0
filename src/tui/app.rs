@@ -32,8 +32,11 @@ use crate::store::Store;
 use crate::term::{Keymap, Screen, ScreenOptions};
 
 use crate::tui::files::{FilePane, entry_line};
+use crate::tui::file_dialog::FileDialog;
 use crate::tui::highlight::Highlighter;
-use crate::tui::hosts::{CRED_SERVICE, HostDraft, HostForm, HostTree, Row, accounts_of_host};
+use crate::tui::hosts::{
+    CRED_SERVICE, F_KEY_PATH, HostDraft, HostForm, HostTree, Row, accounts_of_host,
+};
 use crate::tui::render::{render_line, render_line_with_cursor};
 use crate::tui::palette;
 use crate::tui::palette::Palette;
@@ -309,6 +312,8 @@ pub struct App {
     last_copy: String,
     /// 待确认的 exec 弹窗（confirm.requested）；Some 时拦截全部按键
     confirm: Option<PendingConfirm>,
+    /// 内置文件选择器（给私钥路径等字段用）；Some 时拦截全部按键
+    picker: Option<FileDialog>,
     /// 主区视图：终端还是文件管理
     view: View,
     /// 左侧：本机目录
@@ -446,6 +451,7 @@ impl App {
             selection: None,
             last_copy: String::new(),
             confirm: None,
+            picker: None,
             view: View::Terminal,
             files_left: FilePane::local(),
             files_right: FilePane::remote(),
@@ -1523,7 +1529,36 @@ impl App {
             return Ok(());
         }
 
-        // 2) 主机编辑表单优先
+        // 2) 内置文件选择器优先于表单（它就是从表单里开出来的）
+        if self.picker.is_some() {
+            if let Some(p) = self.picker.as_mut() {
+                match key.code {
+                    KeyCode::Esc => {
+                        self.picker = None;
+                        self.notice = "已取消选择".into();
+                    }
+                    KeyCode::Up => p.move_sel(-1),
+                    KeyCode::Down => p.move_sel(1),
+                    // Backspace 和 ← 都上一级：路径浏览的习惯是两个都顺手
+                    KeyCode::Backspace | KeyCode::Left => {
+                        p.go_up();
+                    }
+                    KeyCode::Enter => {
+                        if let Some(path) = p.enter() {
+                            self.picker = None;
+                            if let Some(form) = self.form.as_mut() {
+                                form.set_field_value(F_KEY_PATH, &path.display().to_string());
+                            }
+                            self.notice = format!("已选择 {}", path.display());
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            return Ok(());
+        }
+
+        // 3) 主机编辑表单优先
         if self.form.is_some() {
             let mut submit: Option<(HostDraft, bool)> = None;
             let mut cancel = false;
@@ -1535,9 +1570,23 @@ impl App {
                     KeyCode::BackTab => form.prev(),
                     KeyCode::Up => form.prev(),
                     KeyCode::Down => form.next(),
+                    // 认证方式行 ←/→ 切模式；其余行移光标（cursor_* 内部会挡 F_AUTH）
                     KeyCode::Left if form.auth_focused() => form.cycle_auth(-1),
                     KeyCode::Right if form.auth_focused() => form.cycle_auth(1),
+                    KeyCode::Left => form.cursor_left(),
+                    KeyCode::Right => form.cursor_right(),
+                    KeyCode::Home => form.cursor_home(),
+                    KeyCode::End => form.cursor_end(),
+                    KeyCode::Delete => form.delete_fwd(),
                     KeyCode::Backspace => form.backspace(),
+                    KeyCode::Char('o') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                        // 内置文件选择器：只在私钥路径这一行提供（别的路径字段
+                        // 少，先不铺开；要加就是一行 `open_picker(F_*)` 的事）
+                        if form.focus == F_KEY_PATH {
+                            let cur = form.fields[F_KEY_PATH].value.clone();
+                            self.picker = Some(FileDialog::open(&cur));
+                        }
+                    }
                     KeyCode::Enter => match form.to_host() {
                         Ok(d) => submit = Some((d, true)),
                         Err(e) => self.notice = format!("表单有误：{e}"),
@@ -2063,6 +2112,21 @@ impl App {
     /// 面板是否打开（测试用）
     pub fn palette_open(&self) -> bool {
         self.palette.is_some()
+    }
+
+    /// 当前表单（测试用；None = 没开）
+    pub fn form(&self) -> Option<&HostForm> {
+        self.form.as_ref()
+    }
+
+    /// 文件选择器是否打开（测试用）
+    pub fn picker_open(&self) -> bool {
+        self.picker.is_some()
+    }
+
+    /// 文件选择器当前目录（测试用）
+    pub fn picker_dir(&self) -> Option<std::path::PathBuf> {
+        self.picker.as_ref().map(|p| p.dir().to_path_buf())
     }
 
     /// 面板当前输入（测试用）
@@ -2979,6 +3043,10 @@ impl App {
             if let Some(pc) = &self.confirm {
                 self.draw_confirm(f, pc);
             }
+            // 文件选择器压在表单之上（它是从表单里开出来的）
+            if let Some(pd) = &self.picker {
+                self.draw_picker(f, pd);
+            }
             return;
         }
 
@@ -3768,14 +3836,37 @@ impl App {
             // `{:<28}` 数的是 char，中文占 2 列，右侧输入框会参差不齐。
             let label = format!("{marker} {}", field.label);
             let pad = FORM_LABEL_COLS.saturating_sub(display_cols(&label));
-            lines.push(Line::from(vec![
+            // 焦点行要画光标：值超宽时先做水平滚动窗口，保证光标可见
+            let avail = inner
+                .width
+                .saturating_sub(FORM_LABEL_COLS as u16 + 2)
+                .max(1) as usize;
+            let mut spans = vec![
                 Span::raw(format!("{label}{}", " ".repeat(pad))),
-                Span::styled(format!(" {shown} "), style),
-            ]));
+                Span::raw(" "),
+            ];
+            if focused {
+                let (text, cur_col) = value_window(&shown, field.cursor, avail);
+                let (pre, at, post) = split_at_col(&text, cur_col);
+                spans.push(Span::styled(pre, style));
+                // 光标在末尾时反显一个空格（块状光标）；在字符上时反显该字符
+                let cursor_style = Style::default().fg(self.theme.bg).bg(self.theme.fg);
+                let cursor_char = if at.is_empty() { " ".to_string() } else { at };
+                spans.push(Span::styled(cursor_char, cursor_style));
+                spans.push(Span::styled(post, style));
+            } else {
+                spans.push(Span::styled(shown, style));
+            }
+            spans.push(Span::raw(" "));
+            lines.push(Line::from(spans));
         }
         lines.push(Line::raw(""));
         lines.push(Line::from(Span::styled(
-            "Enter 保存并连接 · Ctrl+S 仅保存 · ←/→ 切换认证 · Tab/↑↓ 换字段 · Esc 取消",
+            "Enter 保存并连接 · Ctrl+S 仅保存 · Tab/↑↓ 换字段 · Esc 取消",
+            Style::default().fg(self.theme.border),
+        )));
+        lines.push(Line::from(Span::styled(
+            "←/→ 移光标(认证行=切模式) · Home/End 行首行尾 · Delete 前删 · Ctrl+O 选私钥文件",
             Style::default().fg(self.theme.border),
         )));
         let mut names: Vec<&str> = self.highlighters.keys().map(String::as_str).collect();
@@ -3791,6 +3882,47 @@ impl App {
                 Style::default().fg(self.theme.accent),
             )));
         }
+        f.render_widget(Paragraph::new(lines), inner);
+    }
+
+    /// 内置文件选择器：居中弹窗，目录在前文件在后，Enter 进目录或选中。
+    fn draw_picker(&self, f: &mut ratatui::Frame, pd: &FileDialog) {
+        let lines_data = pd.lines();
+        // 弹窗高度：列表 + 标题 + 提示行 + 边框 2 行，封顶屏幕
+        let h = (lines_data.len() as u16 + 4).min(f.area().height.saturating_sub(2));
+        let area = centered_rect(60, h, f.area());
+        let block = Block::default()
+            .borders(Borders::ALL)
+            .border_style(Style::default().fg(self.theme.accent))
+            .title(" 选择私钥文件 ");
+        let inner = block.inner(area);
+        f.render_widget(block, area);
+
+        let mut lines: Vec<Line> = Vec::new();
+        // 当前目录放标题下一行，路径可能很长，截断显示
+        lines.push(Line::from(Span::styled(
+            truncate(&pd.title(), inner.width as usize),
+            Style::default().fg(self.theme.border),
+        )));
+        for (text, is_dir, focused) in &lines_data {
+            let style = if *focused {
+                Style::default()
+                    .fg(self.theme.status_fg)
+                    .bg(self.theme.accent)
+            } else if *is_dir {
+                Style::default().fg(self.theme.accent)
+            } else {
+                Style::default().fg(self.theme.fg)
+            };
+            lines.push(Line::from(Span::styled(
+                truncate(text, inner.width as usize),
+                style,
+            )));
+        }
+        lines.push(Line::from(Span::styled(
+            "↑/↓ 移动 · Enter 进目录/选中 · Backspace 上一级 · Esc 取消",
+            Style::default().fg(self.theme.border),
+        )));
         f.render_widget(Paragraph::new(lines), inner);
     }
 }
@@ -3833,6 +3965,63 @@ fn cursor_blink_on(elapsed: Duration) -> bool {
 /// 字符串在终端里占多少列（CJK/emoji 算 2，组合字符算 0）
 fn display_cols(s: &str) -> usize {
     s.chars().map(crate::term::cell::char_width).sum()
+}
+
+/// 有光标的字段值渲染：把值裁成**水平滚动窗口**，保证光标落在窗口内。
+///
+/// 返回 `(窗口文本, 光标在窗口内的列)`。窗口按显示列宽计算（CJK 占 2 列），
+/// 从光标往左铺到放不下，再往右铺——打字时看到的是光标附近，而不是开头。
+fn value_window(value: &str, cursor: usize, max_cols: usize) -> (String, usize) {
+    let chars: Vec<char> = value.chars().collect();
+    let cursor = cursor.min(chars.len());
+    if max_cols == 0 {
+        return (String::new(), 0);
+    }
+    let text_cols = max_cols.saturating_sub(1); // 留 1 列给光标本身
+    // 起点尽量靠左，但 [start, cursor) 不得超过 text_cols
+    let mut start = cursor;
+    let mut left_w = 0usize;
+    while start > 0 {
+        let cw = crate::term::cell::char_width(chars[start - 1]);
+        if left_w + cw > text_cols {
+            break;
+        }
+        left_w += cw;
+        start -= 1;
+    }
+    // 终点从 cursor 往右铺，[start, end) 总宽不超过 text_cols
+    let mut end = cursor;
+    let mut total = left_w;
+    while end < chars.len() {
+        let cw = crate::term::cell::char_width(chars[end]);
+        if total + cw > text_cols {
+            break;
+        }
+        total += cw;
+        end += 1;
+    }
+    (
+        chars[start..end].iter().collect(),
+        left_w, // 光标列 = [start, cursor) 的显示宽
+    )
+}
+
+/// 按显示列把文本切成「光标前 / 光标处字符 / 光标后」三段。
+///
+/// `col` 必须落在完整字符的列边界上（`value_window` 产出的列恒满足）。
+/// 光标在末尾时第三段起第二段为空——调用方用空格画块状光标。
+fn split_at_col(text: &str, col: usize) -> (String, String, String) {
+    let chars: Vec<char> = text.chars().collect();
+    let mut acc = 0usize;
+    let mut i = 0usize;
+    while i < chars.len() && acc < col {
+        acc += crate::term::cell::char_width(chars[i]);
+        i += 1;
+    }
+    let pre: String = chars[..i].iter().collect();
+    let at: String = chars.get(i).map(|c| c.to_string()).unwrap_or_default();
+    let post: String = chars[(i + 1).min(chars.len())..].iter().collect();
+    (pre, at, post)
 }
 
 fn centered_rect(width_pct: u16, height: u16, area: Rect) -> Rect {

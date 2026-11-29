@@ -502,25 +502,17 @@ impl Grid {
         match mode {
             0 => {
                 self.erase_in_line(0);
-                for y in cy + 1..rows {
-                    self.lines[y] = blank();
-                }
+                self.lines[cy + 1..rows].fill_with(blank);
             }
             1 => {
                 self.erase_in_line(1);
-                for y in 0..cy {
-                    self.lines[y] = blank();
-                }
+                self.lines[..cy].fill_with(blank);
             }
             2 => {
-                for y in 0..rows {
-                    self.lines[y] = blank();
-                }
+                self.lines.fill_with(blank);
             }
             3 => {
-                for y in 0..rows {
-                    self.lines[y] = blank();
-                }
+                self.lines.fill_with(blank);
                 self.clear_scrollback = true;
             }
             _ => {}
