@@ -88,7 +88,13 @@ impl FileDialog {
             return None;
         }
         let entry = self.entry_at(self.sel)?;
-        let path = self.dir.join(&entry.name);
+        // 盘符条目（根目录下列出的 `C:` / `D:` …）不能 join 进当前路径——
+        // `C:\`.join("D:") 会变成 `C:\D:` 这种不存在的东西，得整体换根
+        let path = if is_drive_name(&entry.name) {
+            PathBuf::from(format!("{}\\", entry.name))
+        } else {
+            self.dir.join(&entry.name)
+        };
         if entry.is_dir {
             self.dir = path;
             self.entries = read_entries(&self.dir);
@@ -122,16 +128,35 @@ impl FileDialog {
     pub fn title(&self) -> String {
         self.dir.display().to_string()
     }
+
+    /// 可见窗口内的渲染行（视口滚动）：保证焦点行始终可见。
+    ///
+    /// 列表短于 `max` 时全量返回；超出时窗口贴着焦点行——
+    /// C 盘根目录几百个条目，没有这个就永远看不到下面的东西。
+    pub fn window(&self, max: usize) -> Vec<(String, bool, bool)> {
+        let all = self.lines();
+        if max == 0 || all.len() <= max {
+            return all;
+        }
+        let start = self.sel.saturating_sub(max - 1);
+        all[start..start + max].to_vec()
+    }
 }
 
 /// 读目录并排序：目录在前、文件在后，各自按名称字母序（不区分大小写更贴心，
 /// 但 `Vec<Entry>` 排序用 `to_lowercase` 足够）。
 fn read_entries(dir: &Path) -> Vec<Entry> {
+    let mut out = Vec::new();
+    // 磁盘根目录（`C:\` 的 parent 是 None）没有 .. 可以上去，
+    // 在这里列出全部盘符，否则默认落在 C 盘的用户永远到不了别的盘
+    if dir.parent().is_none() {
+        out.extend(list_drives());
+    }
     let Ok(rd) = std::fs::read_dir(dir) else {
-        return Vec::new();
+        return out;
     };
-    let mut out: Vec<Entry> = rd
-        .filter_map(|e| {
+    out.extend(
+        rd.filter_map(|e| {
             let Ok(e) = e else { return None };
             let is_dir = e.file_type().map(|t| t.is_dir()).unwrap_or(false)
                 || e.path().is_dir(); // 符号链接指向目录也算目录
@@ -140,13 +165,44 @@ fn read_entries(dir: &Path) -> Vec<Entry> {
                 is_dir,
             })
         })
-        .collect();
+        .collect::<Vec<_>>(),
+    );
     out.sort_by(|a, b| {
         b.is_dir
             .cmp(&a.is_dir)
             .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
     });
     out
+}
+
+/// 盘符条目名是否形如 `C:`（与普通目录名区分开的判定就这一处，enter 用它换根）
+fn is_drive_name(name: &str) -> bool {
+    let b = name.as_bytes();
+    b.len() == 2 && b[1] == b':' && b[0].is_ascii_alphabetic()
+}
+
+/// 枚举本机可访问的盘符（Windows）。只报 `is_dir()` 为真的，
+/// 空光驱这类「存在但读不了」的不列。
+#[cfg(windows)]
+fn list_drives() -> Vec<Entry> {
+    (b'A'..=b'Z')
+        .filter_map(|c| {
+            let letter = c as char;
+            let root = PathBuf::from(format!("{letter}:\\"));
+            root.is_dir()
+                .then(|| Entry {
+                    name: format!("{letter}:"),
+                    is_dir: true,
+                })
+        })
+        .collect()
+}
+
+/// 非 Windows 没有盘符概念，返回空（Unix 根目录 `/` 的 parent 是 None，
+/// 但 `/` 本身就是整棵树，不需要额外的切换条目）。
+#[cfg(not(windows))]
+fn list_drives() -> Vec<Entry> {
+    Vec::new()
 }
 
 #[cfg(test)]
@@ -244,6 +300,78 @@ mod tests {
         std::fs::write(&key, "").unwrap();
         let dlg = FileDialog::open(&key.display().to_string());
         assert_eq!(dlg.dir(), root, "应从已填路径的父目录开始");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// 磁盘根目录应列出全部盘符，Enter 换根（Windows 盘符语义）
+    #[cfg(windows)]
+    #[test]
+    fn drive_root_lists_drives_and_enter_switches() {
+        let dlg = FileDialog::at(PathBuf::from("C:\\"));
+        let names: Vec<String> = dlg
+            .lines()
+            .into_iter()
+            .map(|(t, _, _)| {
+                t.split_once(' ').map(|(_, r)| r.to_string()).unwrap_or(t)
+            })
+            .collect();
+        assert!(
+            names.iter().any(|n| *n == "C:"),
+            "C 盘根目录应含 C: 盘符条目，实际 {names:?}"
+        );
+
+        // 焦点移到 C: 上 Enter——已在本盘，等于重进 C:\，不应返回文件路径
+        let c_pos = dlg
+            .lines()
+            .iter()
+            .position(|(t, _, _)| t.ends_with(" C:") || t == "📁 C:")
+            .unwrap();
+        let mut dlg = dlg;
+        while dlg.sel != c_pos {
+            dlg.move_sel(1);
+        }
+        assert!(dlg.enter().is_none(), "选盘符是进目录，不返回路径");
+        assert_eq!(dlg.dir(), PathBuf::from("C:\\"), "进入 C: 后应落在 C:\\");
+    }
+
+    /// 盘符判定：两字符、字母+冒号，别把普通目录当成盘
+    #[test]
+    fn drive_name_matches_only_letter_colon() {
+        assert!(is_drive_name("C:"));
+        assert!(is_drive_name("z:"));
+        assert!(!is_drive_name("CC"));
+        assert!(!is_drive_name("1:"));
+        assert!(!is_drive_name("sub"));
+        assert!(!is_drive_name(":"));
+    }
+
+    /// 视口滚动：焦点行始终在窗口内
+    #[test]
+    fn window_keeps_selection_visible() {
+        let root = temp_root("win");
+        for i in 0..30 {
+            std::fs::write(root.join(format!("f{i:02}")), "").unwrap();
+        }
+        let mut dlg = FileDialog::at(root.clone());
+        let max = 5;
+        dlg.move_sel(20);
+        let win = dlg.window(max);
+        assert_eq!(win.len(), max, "窗口应截到 max 行");
+        assert!(win.iter().any(|(_, _, focused)| *focused), "焦点行应在窗口内");
+        // 窗口应是最后 5 行中包含焦点的那段
+        let last_name = win.last().unwrap().0.clone();
+        assert!(last_name.ends_with("f20") || win.iter().any(|(t, _, _)| t.ends_with("f20")));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// 短列表不截断
+    #[test]
+    fn window_short_list_unchanged() {
+        let root = temp_root("win2");
+        std::fs::write(root.join("only"), "").unwrap();
+        let dlg = FileDialog::at(root.clone());
+        let all = dlg.lines();
+        assert_eq!(dlg.window(50), all, "列表短于窗口时不该有任何变化");
         let _ = std::fs::remove_dir_all(&root);
     }
 }

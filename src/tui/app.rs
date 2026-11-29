@@ -3138,6 +3138,8 @@ impl App {
     /// 风险确认弹窗（FR-7.4）：AI 发起的 confirm 档命令在这里等一个"人"拍板
     fn draw_confirm(&self, f: &mut ratatui::Frame, pc: &PendingConfirm) {
         let area = centered_rect(70, 9, f.area());
+        // 不 Clear 的话底下会话输出会透出来（和文件选择器同样的坑）
+        f.render_widget(Clear, area);
         let block = Block::default()
             .borders(Borders::ALL)
             .border_style(Style::default().fg(self.theme.warn))
@@ -3800,6 +3802,8 @@ impl App {
             .filter(|i| form.field_visible(*i))
             .count() as u16;
         let area = centered_rect(64, visible + 8, f.area());
+        // 表单也是悬浮弹窗：先清屏再画，否则底下会话内容透出来
+        f.render_widget(Clear, area);
         let title = if form.editing.is_some() {
             " 编辑主机 "
         } else {
@@ -3887,10 +3891,11 @@ impl App {
 
     /// 内置文件选择器：居中弹窗，目录在前文件在后，Enter 进目录或选中。
     fn draw_picker(&self, f: &mut ratatui::Frame, pd: &FileDialog) {
-        let lines_data = pd.lines();
-        // 弹窗高度：列表 + 标题 + 提示行 + 边框 2 行，封顶屏幕
-        let h = (lines_data.len() as u16 + 4).min(f.area().height.saturating_sub(2));
+        // 弹窗高度：列表 + 标题行 + 提示行 + 边框 2 行，封顶屏幕
+        let h = (pd.lines().len() as u16 + 4).min(f.area().height.saturating_sub(2));
         let area = centered_rect(60, h, f.area());
+        // 先把弹窗区域清成默认底色：不 Clear 的话下层表单会透出来，字叠字没法看
+        f.render_widget(Clear, area);
         let block = Block::default()
             .borders(Borders::ALL)
             .border_style(Style::default().fg(self.theme.accent))
@@ -3904,23 +3909,30 @@ impl App {
             truncate(&pd.title(), inner.width as usize),
             Style::default().fg(self.theme.border),
         )));
-        for (text, is_dir, focused) in &lines_data {
-            let style = if *focused {
+        // 视口滚动：标题行和提示行各占一行，剩余的给列表，焦点行始终可见
+        let list_h = inner.height.saturating_sub(2) as usize;
+        for (text, is_dir, focused) in pd.window(list_h.max(1)) {
+            let style = if focused {
                 Style::default()
                     .fg(self.theme.status_fg)
                     .bg(self.theme.accent)
-            } else if *is_dir {
+            } else if is_dir {
                 Style::default().fg(self.theme.accent)
             } else {
                 Style::default().fg(self.theme.fg)
             };
             lines.push(Line::from(Span::styled(
-                truncate(text, inner.width as usize),
+                truncate(&text, inner.width as usize),
                 style,
             )));
         }
+        let hint = if pd.dir().parent().is_none() && cfg!(windows) {
+            "↑/↓ 移动 · Enter 进目录/切盘 · Backspace 上一级 · Esc 取消"
+        } else {
+            "↑/↓ 移动 · Enter 进目录/选中 · Backspace 上一级 · Esc 取消"
+        };
         lines.push(Line::from(Span::styled(
-            "↑/↓ 移动 · Enter 进目录/选中 · Backspace 上一级 · Esc 取消",
+            hint,
             Style::default().fg(self.theme.border),
         )));
         f.render_widget(Paragraph::new(lines), inner);
